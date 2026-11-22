@@ -4,8 +4,8 @@
 > **v1.8.2 变更**：修复 state_io 旧 schema 崩溃与并发写数据丢失；修 7 项可靠性缺陷（表头缺失 fail-closed、JSON 损坏告警、--force 断点保护、非原子写、LibreOffice 静默吞异常）；wiki 根防污染护栏接入团队模板；确定性路径选路替代 find|head；版本号与 9 成员/114 测试内容对齐；补修 promote() 写回保真度（表前空行不丢、末尾换行按原样保留）+ 4 条回归测试
 > **EVAL 口径**：最新结果 = `evals/results/1.8.2.json`（16/16 PASS、total_questions=43）；`evals/results/1.8.1.json` = **有效历史归档**（total_questions=43，本批入库）；`evals/results/v1.8.1.json`（及同形 `v1.8.0.json`）= **废弃口径**（total_questions=0，旧版误用 `v` 前缀跑 benchmark 落盘的遗留），**勿引用**
 > **v1.8.1 变更（历史）**：恢复包根 `settings.json`（官方校验 1 error → 0 error）+ wiki lint 空目录明确报错。`settings.json` 属**发布源资产**：随 CANON 一起打包以过官方校验，但运行时从不读取（见下方「发布源纪律」）——历史口径与「缺失不视为错误」并不矛盾
-> **版本可追溯性（tag ↔ 内容）**：tag `v1.8.1`（commit `16ad92a`）对应**旧内容**——5 成员（lead + 4）/ 89 测试；当前工作区及 `v1.8.2` tag 为 **10 成员（lead + 9）/ 114 测试**。**不要按 v1.8.1 还原成员结构**（会退回 5 人团队），本批 commit 后已打 tag `v1.8.2`
-> **三源部署**：my-experts HEAD + GitHub push + OneDrive 镜像
+> **版本可追溯性（tag ↔ 内容）**：tag `v1.8.1`（commit `16ad92a`）对应**旧内容**——5 成员（lead + 4）/ 89 测试；tag `v1.8.2`（commit `f64c5b8`）对应 **10 成员（lead + 9）/ 110 测试**；当前工作区（`master` @ `a464f3a`）为 **10 成员（lead + 9）/ 114 测试**（同属 v1.8.2 发布线的补修：promote() 写回保真度 + 4 条回归测试，未另开 tag）。**不要按 v1.8.1 还原成员结构**（会退回 5 人团队）
+> **三源部署**：my-experts HEAD + GitHub push + OneDrive 镜像——**v1.8.2 发布线三源均已同步并通过 114/114**（my-experts CANON @ `a464f3a` / experts INSTALL 运行时副本 / OneDrive MIRROR）；GitHub Release `v1.8.2` 已发布（tar.gz + zip 资产）
 > **v1.1 报告 29 项短板 100% 处置**——含跳过 2 项的转化落地
 > **跨包元教训**：9 条 ML-1 ~ ML-9 见 `evals/META_LESSONS.md`
 
@@ -55,7 +55,7 @@ python3 evals/generate_samples.py
 | 路线图 | `361e738` / `aca043f` | v1.6.0 + v1.7.1 |
 | 多模板 | `eb50394` | v1.7.2：check_design_doc 加 --template 参数（harness / problem-solution） |
 | 自进化 | `b015671` / `26a936a` | v1.8：promoted 规则晋升机制（复现数 ≥2 自动晋升 + demote 防护） |
-| 可靠性 | `v1.8.2`（本批） | 修 state_io 旧 schema 崩溃与并发写丢失 + 7 项可靠性缺陷；wiki 护栏接线 + 确定性路径选路；`parse_raw` 输出改原子写；9 成员/114 测试入编并打 tag |
+| 可靠性 | `v1.8.2`（本批） | 修 state_io 旧 schema 崩溃与并发写丢失 + 7 项可靠性缺陷；wiki 护栏接线 + 确定性路径选路；`parse_raw` 输出改原子写；9 成员入编并打 tag v1.8.2（110 测试）；后续补修 promote() 写回保真度 → 114 测试 |
 
 ## 团队成员
 
