@@ -7,6 +7,7 @@
 - promoted + 复现数 < 2 → demoted 回 pending（防止数据漂移）
 - 表格为空 → noop
 - 报告 JSON 落盘正确
+- 写回保真：表前空行不丢、末尾换行按原样保留、表外内容逐字不变
 """
 from __future__ import annotations
 
@@ -215,3 +216,159 @@ def test_promote_noop_when_no_changes():
         assert not report_path.exists()
     finally:
         p.unlink(missing_ok=True)
+
+
+def _fidelity_source(trailing_newline: bool = True) -> str:
+    """构造含标题、空行、表格、其它分节、尾部正文的 learnings.md 样本。
+
+    行序：0 标题 / 1 空行 / 2 小节标题 / 3 空行 / 4 表头 / 5 分隔行
+    / 6 数据行（PK-A，待晋升）/ 7 空行 / 8 其它小节 / 9 空行 / 10 尾部正文。
+    """
+    text = (
+        "# 标题\n"
+        "\n"
+        "## Pattern-Key 跟踪表\n"
+        "\n"
+        "| Pattern-Key | 首次见 | 复现数 | 状态 | 来源 | 简述 |\n"
+        "|---|---|---|---|---|---|\n"
+        "| PK-A | 2026-01-01 | 3 | pending | coder | x |\n"
+        "\n"
+        "## 反模式\n"
+        "\n"
+        "尾部内容\n"
+    )
+    return text if trailing_newline else text.rstrip("\n")
+
+
+def test_promote_preserves_layout_around_table():
+    """写回保真回归：表前空行不丢、末尾换行保留、表外内容逐字不变。
+
+    修复前 promote() 用 splitlines() + "\\n".join() 全文重排，导致：
+    ① 表格与前文之间的空行被吞（Markdown 表格退化为代码块，GitHub/Obsidian/pandoc 均受影响）
+    ② 文件末尾换行符丢失（git 出现 "\\ No newline at end of file" 噪声 diff）
+    """
+    import os
+    fd, path = tempfile.mkstemp(suffix=".md", prefix="learnings-fidelity-")
+    os.close(fd)
+    p = Path(path)
+    original = _fidelity_source(trailing_newline=True)
+    p.write_text(original, encoding="utf-8")
+    try:
+        from promoted_checker import promote
+        report = promote(p)
+        assert report["status"] == "promoted", report
+        text = p.read_text(encoding="utf-8")
+        # a) 表格前的空行仍在（小节标题与表头之间未被吞）
+        assert "## Pattern-Key 跟踪表\n\n| Pattern-Key" in text, repr(text)
+        # b) 文件末尾换行保留
+        assert text.endswith("\n"), repr(text[-20:])
+        # c) 表格后的其它分节与尾部正文逐字保留
+        assert "## 反模式\n\n尾部内容\n" in text, repr(text)
+        assert text.startswith("# 标题\n\n## Pattern-Key 跟踪表\n\n"), repr(text[:40])
+        # d) 表格内容确实被更新（pending → promoted）
+        assert "| PK-A | 2026-01-01 | 3 | promoted | coder | x |" in text, repr(text)
+        # e) 逐行对比：除状态列所在的数据行外，其余行逐字不变
+        before = original.splitlines()
+        after = text.splitlines()
+        assert len(before) == len(after), (before, after)
+        changed = [i for i, (b, a) in enumerate(zip(before, after)) if b != a]
+        assert changed == [6], changed  # 仅 PK-A 数据行变化
+    finally:
+        p.unlink(missing_ok=True)
+        p.with_suffix(".promote-report.json").unlink(missing_ok=True)
+
+
+def test_promote_keeps_absent_trailing_newline():
+    """源文件本就无末尾换行时，写回后也不得凭空补换行（避免修出新问题）。"""
+    import os
+    fd, path = tempfile.mkstemp(suffix=".md", prefix="learnings-nonewline-")
+    os.close(fd)
+    p = Path(path)
+    original = _fidelity_source(trailing_newline=False)
+    p.write_text(original, encoding="utf-8")
+    try:
+        from promoted_checker import promote
+        report = promote(p)
+        assert report["status"] == "promoted", report
+        text = p.read_text(encoding="utf-8")
+        # 末尾不补换行
+        assert not text.endswith("\n"), repr(text[-20:])
+        # 表前空行仍在
+        assert "## Pattern-Key 跟踪表\n\n| Pattern-Key" in text, repr(text)
+        # 表外内容逐字保留
+        assert "## 反模式\n\n尾部内容" in text, repr(text)
+        # 表格内容确实被更新
+        assert "| PK-A | 2026-01-01 | 3 | promoted | coder | x |" in text, repr(text)
+        before = original.splitlines()
+        after = text.splitlines()
+        assert len(before) == len(after), (before, after)
+        changed = [i for i, (b, a) in enumerate(zip(before, after)) if b != a]
+        assert changed == [6], changed
+    finally:
+        p.unlink(missing_ok=True)
+        p.with_suffix(".promote-report.json").unlink(missing_ok=True)
+
+
+def _table_at_eof_source(trailing_newline: bool) -> str:
+    """构造「表格位于文件末尾」的 learnings.md 样本。
+
+    末行是表格数据行，因此文件末尾换行符的有无直接取决于表格区域末行——
+    这条路径（tail_eol 取表格末行终止符）与「表格后还有分节」是不同分支，
+    必须单独覆盖，否则末尾换行保真逻辑存在测试盲区。
+    """
+    text = (
+        "# 标题\n"
+        "\n"
+        "## Pattern-Key 跟踪表\n"
+        "\n"
+        "| Pattern-Key | 首次见 | 复现数 | 状态 | 来源 | 简述 |\n"
+        "|---|---|---|---|---|---|\n"
+        "| PK-A | 2026-01-01 | 3 | pending | coder | x |\n"
+    )
+    return text if trailing_newline else text.rstrip("\n")
+
+
+def test_promote_table_at_eof_keeps_trailing_newline():
+    """表格在文件末尾且源文件以换行结尾 → 写回后仍以换行结尾。"""
+    import os
+    fd, path = tempfile.mkstemp(suffix=".md", prefix="learnings-eof-nl-")
+    os.close(fd)
+    p = Path(path)
+    original = _table_at_eof_source(trailing_newline=True)
+    p.write_text(original, encoding="utf-8")
+    try:
+        from promoted_checker import promote
+        report = promote(p)
+        assert report["status"] == "promoted", report
+        text = p.read_text(encoding="utf-8")
+        assert text.endswith("\n"), repr(text[-30:])
+        assert "## Pattern-Key 跟踪表\n\n| Pattern-Key" in text, repr(text)
+        assert "| PK-A | 2026-01-01 | 3 | promoted | coder | x |" in text, repr(text)
+    finally:
+        p.unlink(missing_ok=True)
+        p.with_suffix(".promote-report.json").unlink(missing_ok=True)
+
+
+def test_promote_table_at_eof_keeps_absent_trailing_newline():
+    """表格在文件末尾且源文件本就无末尾换行 → 写回后也不得凭空补换行。
+
+    这条用例是 tail_eol 分支的唯一有效探针：表格后没有其它内容时，
+    末尾换行的有无完全由表格区域末行的终止符决定。
+    """
+    import os
+    fd, path = tempfile.mkstemp(suffix=".md", prefix="learnings-eof-nonewline-")
+    os.close(fd)
+    p = Path(path)
+    original = _table_at_eof_source(trailing_newline=False)
+    p.write_text(original, encoding="utf-8")
+    try:
+        from promoted_checker import promote
+        report = promote(p)
+        assert report["status"] == "promoted", report
+        text = p.read_text(encoding="utf-8")
+        assert not text.endswith("\n"), repr(text[-30:])
+        assert "## Pattern-Key 跟踪表\n\n| Pattern-Key" in text, repr(text)
+        assert "| PK-A | 2026-01-01 | 3 | promoted | coder | x |" in text, repr(text)
+    finally:
+        p.unlink(missing_ok=True)
+        p.with_suffix(".promote-report.json").unlink(missing_ok=True)

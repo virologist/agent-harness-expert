@@ -29,6 +29,10 @@ from pathlib import Path
 
 PROMOTE_THRESHOLD = 2  # 复现数 ≥ N 晋升
 
+# 行边界集合与 str.splitlines() 对齐（\r\n 优先匹配）。
+# 用于从 keepends 行中无损拆出行终止符——保住原文排版保真度的关键。
+_LINE_END_RE = re.compile(r"(\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029])\Z")
+
 
 def atomic_write_text(path: Path, text: str) -> None:
     """F-09：唯一 tmp 名 + replace 原子写，避免中断留半截文件。"""
@@ -46,6 +50,18 @@ def atomic_write_text(path: Path, text: str) -> None:
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _split_line_terminator(line: str) -> tuple[str, str]:
+    """拆出 (行内容, 行终止符)；行末没有终止符时终止符为空串。
+
+    边界集合与 str.splitlines() 保持一致，保证 keepends 切片能无损还原原文，
+    避免写回时凭空添加或吞掉换行符。
+    """
+    m = _LINE_END_RE.search(line)
+    if not m:
+        return line, ""
+    return line[: m.start()], m.group(1)
 
 
 def _has_header(learnings_text: str) -> bool:
@@ -152,22 +168,35 @@ def promote(learnings_path: Path) -> dict:
         if skipped:
             print(f"共 {len(skipped)} 条畸形行被跳过（无真实变更，文件未改动）", file=sys.stderr)
         return result
-    # 重建 markdown：保留表前 + 表（用新数据）+ 表后
-    lines = text.splitlines()
+    # 重建 markdown：按行偏移定向替换表格区域（保真模式）。
+    # 不能用 splitlines() + "\n".join() 全文重排——splitlines() 丢掉了行终止符信息，
+    # 会导致两个渲染/版本控制缺陷：
+    #   ① 表格与前文之间的空行被吞（Markdown 表格退化为代码块，GitHub/Obsidian/pandoc 均受影响）
+    #   ② 文件末尾换行符丢失（每次晋升都在 git 里留下 "\ No newline at end of file" 噪声 diff）
+    # 改为：保留原始行内容与行终止符，只把表格区域换成新表格，表前表后逐字保留。
+    raw_lines = text.splitlines(keepends=True)
     table_end = table_start + 1  # header
     # 跳过分隔行
-    if table_end < len(lines) and re.match(r"\|\s*---\s*\|", lines[table_end]):
+    if table_end < len(raw_lines) and re.match(r"\|\s*---\s*\|", raw_lines[table_end]):
         table_end += 1
     # 找表结束（第一个非 | 起始行）；表格在文件末尾且无尾随空行时，
     # for 循环不会 break —— 补 else 把 table_end 推到文末，避免末尾数据行被重复追加。
-    for i in range(table_end, len(lines)):
-        if not lines[i].strip().startswith("|"):
+    for i in range(table_end, len(raw_lines)):
+        if not raw_lines[i].strip().startswith("|"):
             table_end = i
             break
     else:
-        table_end = len(lines)
-    new_table = _serialize_table(header, new_rows)
-    new_text = "\n".join(lines[:table_start]) + new_table + "\n" + "\n".join(lines[table_end:])
+        table_end = len(raw_lines)
+    # 新表格：内部行沿用原文的行终止符；区域末行沿用原区域末行的终止符——
+    # 末行终止符为空串 ⇔ 原文件末尾本就无换行，写回时同样不加（不凭空造换行）。
+    new_table_lines = _serialize_table(header, new_rows).split("\n")
+    inner_eol = _split_line_terminator(raw_lines[table_start])[1] or "\n"
+    tail_eol = _split_line_terminator(raw_lines[table_end - 1])[1]
+    new_table = ("".join(line + inner_eol for line in new_table_lines[:-1])
+                 + new_table_lines[-1] + tail_eol)
+    # 前缀与后缀直接取原文行（未经重排），表前空行与表后内容逐字保留
+    new_text = ("".join(raw_lines[:table_start]) + new_table
+                + "".join(raw_lines[table_end:]))
     # 落盘原文件（F-09：原子写）
     atomic_write_text(learnings_path, new_text)
     # 落盘晋升报告
