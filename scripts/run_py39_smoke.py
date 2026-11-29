@@ -1,20 +1,27 @@
 #!/usr/bin/env python3
 """F-03：Python 3.9.23 运行时实测载体（uv-managed，隔离 venv）。
 
-主口径（四项判据同时成立才算实测通过）：
-    1. uv 托管的 3.9.23 解释器版本断言含 "Python 3.9."（真实 3.9 身份）；
-    2. run_tests.py 在该解释器下输出 114/114 且退出码 0；
-    3. run_benchmark.py 在该解释器下 16/16 且退出码 0；
-    4. 解释器来源标记为 uv-managed（不静默把系统 python 当成 uv 3.9.23）。
+主口径（三道门，任一不成立即不放行；每条都具备可失败输入）：
+    0. 解释器身份门（fail-closed 前置门，在 resolve_interpreter 内硬拦）：
+       解析出的 --version 必须含主口径 "3.9.23"，否则抛 UntrustedResult →
+       退出码 2。可失败输入：--prefer 3.9.6 / 假 uv 指向系统解释器。
+    1. run_tests.py 在 uv 3.9.23 下输出 114/114 且退出码 0；
+    2. run_benchmark.py 在 uv 3.9.23 下 16/16 且退出码 0。
+
+事实记录（不参与判据，仅落盘留证）：
+    interpreter.version / interpreter.source 两项只记录实际解析结果，不当判据。
+    本载体绝不回退系统 python（D-02），故 source 恒为 "uv-managed"——既然不存在
+    能产出 system-fallback 的输入，它就是恒真断言，参与与运算等于没检查；
+    同理 is_py39 已被版本硬拦（含 3.9.23 必含 3.9.）蕴含，也非独立判据。
 
 降级纪律（不可违反）：
     uv python install 3.9.23 失败重试 1 次；仍失败 → 退出码 2（结果不可信），
     **绝不回退 /usr/bin/python3（3.9.6）充当实测**——后者实测缺 pytest、
     注解依赖 future import，用它跑门禁是"看似绿实则门禁不全"的假绿。
     3.9.6 的唯一有限价值是 compileall 裸解释器语法冒烟（辅助证据
-    syntax_smoke_396，覆盖 v1.8.2 future import 缺失根因），不计入四项判据。
+    syntax_smoke_396，覆盖 v1.8.2 future import 缺失根因），不计入主口径判据。
 
-辅助证据（不计入四项判据）：
+辅助证据（不计入主口径判据）：
     check_static_closure：静态检查 3.10+ 语法与 future import 覆盖；
     syntax_smoke_396：/usr/bin/python3 -m compileall 语法层冒烟。
 
@@ -37,7 +44,13 @@ from typing import Any
 
 _DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 _DEFAULT_UV = os.environ.get("AHE_UV_BIN", "/Users/biodog/.local/bin/uv")
+# install/find 的目标版本（可被 --prefer 覆盖，仅用于定位解释器）
 _PREFER = "3.9.23"
+# 主口径身份（D-02 硬门禁）：门禁解释器 --version 必须含此版本串。
+# **刻意与 _PREFER 分离**：若身份门直接比对 _PREFER，则"改 install 目标"与
+# "改判据"是同一个变量——把 _PREFER 下调成 3.9.6 时门禁随之漂移、3.9.6 全绿
+# 放行（实测过，见 SUG-01 修复记录）。守卫不得与被守卫对象同源可变（PK-schema-002）。
+_REQUIRED_VERSION = "3.9.23"
 _EXPECTED_TESTS = "114/114"
 
 
@@ -49,7 +62,10 @@ class UntrustedResult(Exception):
 class InterpreterInfo:
     path: str
     version: str
-    source: str  # 恒为 "uv-managed"；本载体不产生 system-fallback
+    # 事实记录：恒为 "uv-managed"（D-02 禁止回退系统 python，本载体不存在
+    # system-fallback 分支）；无失败输入 → 不参与判据，只落盘留证。
+    source: str
+    # 由 "--version 含主口径 3.9.23" 蕴含（3.9.23 必含 3.9.），不独立成判据。
     is_py39: bool
 
 
@@ -90,7 +106,10 @@ def _run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
 def resolve_interpreter(prefer: str = _PREFER, uv_bin: str = _DEFAULT_UV) -> InterpreterInfo:
     """优先 uv 托管 prefer（3.9.23）；失败重试 1 次；仍失败抛 UntrustedResult。
 
-    绝不回退系统 python。来源标记恒为 uv-managed，path 必来自 uv python find。
+    绝不回退系统 python（D-02）。身份门在此 fail-closed：version 不含主口径
+    3.9.23 即抛 UntrustedResult（退出码 2），因此本函数正常返回时身份已确定，
+    下游不得再拿 source / is_py39 当判据（无失败输入 = 恒真）。
+    source 仅为事实记录（恒为 uv-managed，path 必来自 uv python find）。
     """
     uv = Path(uv_bin)
     if not uv.is_file():
@@ -120,13 +139,16 @@ def resolve_interpreter(prefer: str = _PREFER, uv_bin: str = _DEFAULT_UV) -> Int
     version = (proc.stdout + proc.stderr).strip()
     is_py39 = bool(re.search(r"\b3\.9\.", version))
 
-    # 硬判据（R1 DEF-02）：本轮唯一主口径是 _PREFER=3.9.23。
+    # 硬判据（R1 DEF-02）：本轮唯一主口径是 _REQUIRED_VERSION=3.9.23。
     # 3.9.6（/usr/bin/python3 或 uv 缓存）缺 pytest、注解依赖 future import，
-    # 绝非门禁解释器（D-02/D-11）。若 --prefer 指向 3.9.6 或其它版本，
+    # 绝非门禁解释器（D-02/D-11）。判据绑定独立常量 _REQUIRED_VERSION 而非
+    # _PREFER：否则下调 install 目标即等于下调判据，门禁随目标漂移。
+    # 用词边界正则整体匹配版本号，而非裸子串 in —— 子串会放过 "3.9.230"/"13.9.23"
+    # 这类包含关系造成的假命中（3.9.230 并非 3.9.23）。
     # 解析出的 version 不含 3.9.23 → 直接判不可信（rc=2），绝不产出 uv-managed 绿。
-    if _PREFER not in version:
+    if not re.search(rf"\b{re.escape(_REQUIRED_VERSION)}\b", version):
         raise UntrustedResult(
-            f"解释器版本 {version!r} 不含主口径 {_PREFER}；3.9.6 等其它版本"
+            f"解释器版本 {version!r} 不含主口径 {_REQUIRED_VERSION}；3.9.6 等其它版本"
             f"不得充当门禁解释器（D-02），拒绝放行"
         )
     return InterpreterInfo(path=path, version=version, source="uv-managed", is_py39=is_py39)
@@ -194,6 +216,30 @@ def run_suite(interpreter: str, root: Path, timeout: int = 180, version: str = "
     return SuiteResult(test_exit, test_summary, bench_exit, bench_pass, timeout_hit)
 
 
+def _uses_union_annotation(tree: ast.AST) -> bool:
+    """检测 PEP 604 联合注解（X | Y）：只在「注解位置」内找 BitOr。
+
+    反例（本函数修复的根因，DEF-01）：直接遍历 ast.walk 找 ``ast.BinOp`` 再读
+    ``getattr(n, "annotation")`` —— BinOp 节点没有 annotation 属性，getattr 恒取
+    None，``isinstance(None, ast.AST)`` 恒为 False，判定恒假、告警永不触发。
+    正解：先收集注解根节点（函数参数 / 变量注解 / 返回值注解），再在其子树里找
+    ``BinOp(BitOr)``。这样带注解的正样本能被命中，不带注解的代码不会误报。
+    """
+    roots: list[ast.expr] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg) and node.annotation is not None:
+            roots.append(node.annotation)
+        elif isinstance(node, ast.AnnAssign) and node.annotation is not None:
+            roots.append(node.annotation)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.returns is not None:
+            roots.append(node.returns)
+    return any(
+        isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.BitOr)
+        for root in roots
+        for sub in ast.walk(root)
+    )
+
+
 def check_static_closure(root: Path) -> list[str]:
     """静态闭合检查（辅助证据，不替代实测）：3.10+ 语法与 future import 覆盖。"""
     notes: list[str] = []
@@ -215,18 +261,13 @@ def check_static_closure(root: Path) -> list[str]:
             for n in ast.walk(tree)
         )
         # PEP 604 联合注解（X | Y）在 3.9 需 future annotations 才能延迟求值
-        uses_union_annotation = any(
-            isinstance(n, ast.BinOp) and isinstance(n.op, ast.BitOr)
-            and isinstance(getattr(n, "annotation", None), ast.AST)
-            for n in ast.walk(tree)
-        )
-        if uses_union_annotation and not has_future:
+        if _uses_union_annotation(tree) and not has_future:
             notes.append(f"{rel}: 使用 X|Y 注解但缺 from __future__ import annotations")
     return notes
 
 
 def _syntax_smoke_396(root: Path) -> CheckResult:
-    """3.9.6 compileall 裸解释器语法冒烟（辅助，不计入四项判据）。"""
+    """3.9.6 compileall 裸解释器语法冒烟（辅助，不计入主口径判据）。"""
     sys396 = Path("/usr/bin/python3")
     if not sys396.is_file():
         return CheckResult("syntax_smoke_396", "warning", "/usr/bin/python3 不存在，跳过辅助冒烟")
@@ -237,7 +278,7 @@ def _syntax_smoke_396(root: Path) -> CheckResult:
     ok = proc.returncode == 0
     return CheckResult(
         "syntax_smoke_396", "ok" if ok else "warning",
-        "3.9.6 compileall 语法冒烟通过（辅助，不计入四项判据）" if ok
+        "3.9.6 compileall 语法冒烟通过（辅助，不计入主口径判据）" if ok
         else f"3.9.6 compileall 失败（辅助）: {(proc.stderr or proc.stdout).strip()[:300]}",
     )
 
@@ -259,6 +300,9 @@ def _write_result(out_path: Path, root: Path, info: InterpreterInfo | None,
         "interpreter": info.path if info else None,
         "interpreter_version": info.version if info else "",
         "interpreter_source": info.source if info else "",
+        # 审计字段（设计 §9.2/§16.1 要求写入）：异常路径 info 为 None → 落 None，
+        # 不得伪造成 False（False 会被误读为"解析成功但非 3.9"）。
+        "is_py39": info.is_py39 if info else None,
         "exit_code": exit_code,
         "all_pass": (exit_code == 0),
         "items": [
@@ -273,7 +317,7 @@ def _write_result(out_path: Path, root: Path, info: InterpreterInfo | None,
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description="F-03：uv 3.9.23 实测载体（114/114 + 16/16，四项判据全绿才放行）"
+        description="F-03：uv 3.9.23 实测载体（114/114 + 16/16，主口径判据全绿才放行）"
     )
     ap.add_argument("--root", default=os.environ.get("AHE_CANON_ROOT", str(_DEFAULT_ROOT)),
                     help="CANON 根（默认脚本上一级）")
@@ -293,15 +337,19 @@ def main(argv: list[str] | None = None) -> int:
     info: InterpreterInfo | None = None
 
     try:
-        # 判据 1 + 4：解释器身份与来源
+        # 解释器身份门：由 resolve_interpreter fail-closed 前置（不含 3.9.23 即抛
+        # UntrustedResult → rc=2）。此处两项仅为事实记录，不构成判据：
+        # source 恒为 uv-managed、is_py39 被版本硬拦蕴含，均无失败输入。
         info = resolve_interpreter(args.prefer, args.uv)
         items.append(CheckResult(
-            "interpreter.version", "ok" if info.is_py39 else "error",
+            "interpreter.version", "ok",
+            f"事实记录（身份门已由 resolve_interpreter 硬拦）: "
             f"{info.path} --version => {info.version}",
         ))
         items.append(CheckResult(
-            "interpreter.source", "ok" if info.source == "uv-managed" else "error",
-            f"来源={info.source}（本载体不回退系统 3.9.6）",
+            "interpreter.source", "ok",
+            f"事实记录（不参与判据）: 来源={info.source}；"
+            f"本载体不回退系统 3.9.6（D-02），故不存在 system-fallback 分支",
         ))
 
         # 建隔离 venv（uv 解释器 + pytest）
@@ -332,8 +380,12 @@ def main(argv: list[str] | None = None) -> int:
         ))
         items.append(_syntax_smoke_396(root))
 
-        all_four = info.is_py39 and info.source == "uv-managed" and t_ok and b_ok
-        exit_code = 0 if all_four else 1
+        # 判据只剩两项，且两项都具备可失败输入（114/114 缺失、16/16 不达标、
+        # 任一侧退出码非 0 都会红）。解释器身份不在此重复与运算——resolve_interpreter
+        # 已 fail-closed 前置（非 3.9.23 → rc=2），再叠加 source=="uv-managed"
+        # 或 is_py39 只是恒真断言，等于没检查（SUG-01）。
+        gates_ok = t_ok and b_ok
+        exit_code = 0 if gates_ok else 1
         if suite.timeout_hit:
             exit_code = 2  # 超时 → 结果不可信
     except UntrustedResult as e:

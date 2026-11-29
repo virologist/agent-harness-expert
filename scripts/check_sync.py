@@ -38,8 +38,12 @@ DEFAULT_MIRROR = "/Users/biodog/Library/CloudStorage/OneDrive-Personal/GPT/Claud
 DEFAULT_EXPERT = "/Users/biodog/.workbuddy/plugins/marketplaces/experts/plugins/agent-harness-expert"
 
 # §10.2 排除集：注意 .gitignore 不在其中——它是配置口径文件，必须参与 config-drift 比对
+# 单一事实源：compare_trees 刻意不收 exclude 形参（SUG-02——形参被忽略是哑参数，
+# 真被使用则调用方可漏检 .gitignore），一律取本常量；§8.3 原签名据此简化。
+# 注：集合里不再写 "*.pyc" 字面项——按路径段等于匹配永远命不中该通配；
+# .pyc 由 _is_excluded 的 part.endswith(".pyc") 分支处理（该分支务必保留）。
 EXCLUDE = frozenset({
-    ".git", "settings.json", ".downloaded_at", "__pycache__", "*.pyc",
+    ".git", "settings.json", ".downloaded_at", "__pycache__",
     ".pytest_cache", ".claude", ".remember", "receipts", ".harness-kb",
     "02-design", ".venv-py39",
 })
@@ -100,22 +104,28 @@ def read_head(repo: Path) -> str:
     return head
 
 
-def _porcelain(repo: Path) -> list[str]:
-    """读取工作区未提交改动（仅 CANON/MIRROR 等 git 仓库调用）。"""
+def _porcelain(repo: Path) -> list[str] | None:
+    """读取工作区未提交改动（仅 CANON/MIRROR 等 git 仓库调用）。
+
+    返回 None 表示「查不到」——git 调用异常或返回非 0；**不得**用空列表 [] 兜底，
+    因为 [] 的语义是"工作区干净"，会把"未提交改动"这条 note 静默吞掉
+    （与 PK-contract-001 同型的静默失败）。调用方必须把 None 呈现为
+    ``uncommitted: unavailable``，而不是"无事发生"。
+    """
     try:
         proc = subprocess.run(
             ["git", "-C", str(repo), "status", "--porcelain"],
             capture_output=True, text=True, timeout=30,
         )
     except (OSError, subprocess.SubprocessError):
-        return []
+        return None
     if proc.returncode != 0:
-        return []
+        return None
     return [ln for ln in proc.stdout.splitlines() if ln.strip()]
 
 
 def _is_excluded(rel: str) -> bool:
-    """判断相对路径是否命中排除集（逐段匹配 + *.pyc 通配）。"""
+    """判断相对路径是否命中排除集（逐段等于匹配 + .pyc 后缀分支）。"""
     parts = PurePosixPath(rel).parts
     for part in parts:
         if part in EXCLUDE:
@@ -158,13 +168,14 @@ def _compare_symlink(rel: str, src_link: Path, dst_link: Path) -> list[DiffItem]
     return diffs
 
 
-def compare_trees(src: Path, dst: Path, exclude: frozenset[str]) -> list[DiffItem]:
+def compare_trees(src: Path, dst: Path) -> list[DiffItem]:
     """逐文件比对两棵目录树；符号链接按专门逻辑判定，不按字节。
 
-    exclude 参数保留以符合 §8.3 接口签名；实际排除集取模块常量 EXCLUDE
-    （单一事实源，避免调用方误传而漏掉 .gitignore 等关键配置）。
+    排除集固定取模块常量 EXCLUDE（§10.2 单一事实源）；刻意不提供 exclude 形参，
+    以免调用方传入自定义集而把 .gitignore 等配置口径文件漏出比对范围（那会让
+    D 段 config-drift 守卫静默失效）。配置口径文件（CONFIG_FILES）在下方单独
+    排除，转由 _compare_config 专用判定。
     """
-    del exclude  # 以 EXCLUDE 常量为准（§10.2，含 .venv-py39/02-design）
     diffs: list[DiffItem] = []
     if not src.is_dir() or not dst.is_dir():
         raise GitError(f"比对目录缺失: src={src}, dst={dst}")
@@ -258,7 +269,14 @@ def _run_checks(paths: SyncPaths) -> tuple[list[DiffItem], list[DiffItem]]:
     # A 附：未提交改动单列 note（不误判为漂移）
     for label, repo in (("CANON", paths.canon), ("MIRROR", paths.mirror)):
         changes = _porcelain(repo)
-        if changes:
+        if changes is None:
+            # 查不到 ≠ 干净：必须显式报"不可得"，否则"未提交改动"这条 note 静默消失
+            notes.append(DiffItem(
+                "worktree", "uncommitted",
+                f"{label} uncommitted: unavailable（git status 调用失败或返回非 0，"
+                f"不得据此认定工作区干净）",
+            ))
+        elif changes:
             notes.append(DiffItem("worktree", "uncommitted",
                                   f"{label} 有未提交改动（{len(changes)} 项）: "
                                   + "; ".join(changes[:6])))
@@ -266,7 +284,7 @@ def _run_checks(paths: SyncPaths) -> tuple[list[DiffItem], list[DiffItem]]:
     # B. CANON↔EXPERT 逐文件比对
     if not paths.expert.is_dir():
         raise GitError(f"EXPERT_DIR 路径缺失: {paths.expert}")
-    errors.extend(compare_trees(paths.canon, paths.expert, EXCLUDE))
+    errors.extend(compare_trees(paths.canon, paths.expert))
 
     # D1 特殊（显式独立检查）：settings.json 在 EXCLUDE 集中会被 compare_trees 过滤，
     # 但「EXPERT 出现 settings.json」本身是 D1 违规（F-05：宿主过滤、禁止手工补写），

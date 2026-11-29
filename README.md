@@ -42,7 +42,7 @@ python3 evals/generate_samples.py
 # validate_expert 本地复现载体（0 errors）
 python3 scripts/validate_expert.py
 
-# F-03：uv 3.9.23 实测（114/114 + 16/16，四项判据）
+# F-03：uv 3.9.23 实测（114/114 + 16/16，主口径判据）
 python3 scripts/run_py39_smoke.py
 
 # 三源同步一致性（P4 runbook 最后一步）/ 四道门禁一键
