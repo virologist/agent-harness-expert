@@ -21,6 +21,10 @@ Team 型（多角色协作团队）
 - **evals benchmark**：16/16 PASS（7 fixtures + 6 generated + 3 real samples）
 - **validate_expert**：0 errors（v1.5.2 baseline 3 errors）
 
+> **validate_expert 本地复现边界（D-07）**：`python3 scripts/validate_expert.py` 是**本地复现载体（local reproduction）**，**非 WorkBuddy 平台官方 `validate_expert`**；它仅做可静态判定的确定性结构校验（必需文件 / plugin.json schema / 团队结构 / README 口径行 / 版本一致性），错误信息以 `[local]` 前缀标识。两者口径对齐但**不等价**，平台官方结果**以平台为准**。本载体在 v1.8.3 应为 0 errors，与上面口径行一致。
+>
+> **门禁固化（D-06）**：`make gate` 跑 4 道门禁；`make py39-smoke` 跑 F-03 Python 3.9 实测（uv 3.9.23，失败不可信、绝不回退系统 3.9.6）；`make sync-check` 跑三源同步后校验（P4 runbook 最后一步，可设 `AHE_MIRROR`/`AHE_EXPERT` 覆盖路径）。CI 见 `.github/workflows/ci.yml`（矩阵含 3.9、fail-fast=false）。
+
 ## 门禁使用
 
 ```bash
@@ -34,6 +38,16 @@ python3 evals/run_benchmark.py --version 1.8.2
 
 # 重生成 6 个 generated 样本（关键词与门禁同源）
 python3 evals/generate_samples.py
+
+# validate_expert 本地复现载体（0 errors）
+python3 scripts/validate_expert.py
+
+# F-03：uv 3.9.23 实测（114/114 + 16/16，四项判据）
+python3 scripts/run_py39_smoke.py
+
+# 三源同步一致性（P4 runbook 最后一步）/ 四道门禁一键
+make sync-check
+make gate
 ```
 
 ## 跨包元教训（9 条）

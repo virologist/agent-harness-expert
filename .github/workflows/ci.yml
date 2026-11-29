@@ -1,0 +1,94 @@
+# B 组 4 项遗留加固 — CI 门禁（设计依据：02-design/架构设计文档.md §10.1 / §16.2）
+# 矩阵 3.9/3.11/3.12/3.13，fail-fast=false，20min 超时，4 道门禁，失败上传 artifact。
+# 版本坑三重防：从 plugin.json 取纯数字 + case v* 拒绝 + v*.json 落盘守卫。
+name: gate
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+  workflow_dispatch: {}
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: assert matrix includes 3.9
+        # 守卫 extra：防有人删掉 3.9 后 CI 仍绿。从 strategy 读取实际矩阵，
+        # 缺 3.9 立即失败，避免“最低版本”静默失守。
+        shell: bash
+        run: |
+          echo "matrix python-version: ${{ join(matrix.python-version, ',') }}"
+          case ",${{ join(matrix.python-version, ',') }}," in
+            *,3.9,*) echo "OK: 矩阵含 3.9" ;;
+            *) echo "FORBIDDEN: 矩阵缺少 3.9（最低版本不得移除）" >&2; exit 1 ;;
+          esac
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "${{ matrix.python-version }}"
+
+      - name: install pytest
+        # 唯一新增依赖：pytest（CI 显式装；门禁脚本本身均为纯标准库）
+        run: python -m pip install --upgrade pip pytest
+
+      - name: gate 1/4 - run_tests.py
+        # 114/114（纯标准库；退出码非 0 即失败）
+        run: python tests/run_tests.py
+
+      - name: gate 2/4 - pytest
+        run: python -m pytest tests/ -q
+
+      - name: gate 3/4 - benchmark (no v prefix)
+        shell: bash
+        run: |
+          VER="$(python3 -c 'import json;print(json.load(open(".codebuddy-plugin/plugin.json"))["version"])')"
+          case "$VER" in
+            v*) echo "FORBIDDEN v prefix in version: $VER" >&2; exit 1 ;;
+          esac
+          python3 evals/run_benchmark.py --version "$VER"
+          test -f "evals/results/$VER.json"
+          python3 -c "import json,sys;d=json.load(open('evals/results/$VER.json'));sys.exit(0 if d['total_questions']==43 and d['all_pass'] else 1)"
+          # v*.json 落盘守卫：只拦“新增”废弃口径产物，不误伤历史归档。
+          # v1.8.0.json / v1.8.1.json 是 git 已跟踪的历史口径文件，按 README 第 5 行
+          # 明示“废弃口径、勿引用”但保留供跨版本对比——故这两个具体文件名放行。
+          # 注意：glob v*.json 会命中 validate_expert.json（以 v 开头），必须先过
+          # 语义版本形态门（vX.Y.Z.json）再套具名白名单，否则 validate_expert.json
+          # 会被误判为废弃产物导致 4 个矩阵 job 恒红（R1 BLK-01）。
+          # 排除名单写死为具体文件名（非 v*.json 通配），防新增 v1.8.3.json 被放过；
+          # 其它语义版本形态 v*.json（如误用 v 前缀的 v1.8.2.json）仍报红。
+          # 设计 §10.1/§16.2 字面“禁止一切 v*.json”与仓库现状矛盾，按管家裁定勘误。
+          for f in evals/results/v*.json; do
+            [ -e "$f" ] || continue
+            b="$(basename "$f")"
+            case "$b" in
+              v[0-9]*.[0-9]*.[0-9]*.json) ;;   # 语义版本形态，进入白名单判定
+              *) continue ;;                     # validate_expert.json 等非版本产物，跳过
+            esac
+            case "$b" in
+              v1.8.0.json|v1.8.1.json) ;;        # git 跟踪的历史归档，按 README 第 5 行保留
+              *) echo "FORBIDDEN new deprecated v*.json: $b" >&2; exit 1 ;;
+            esac
+          done
+
+      - name: gate 4/4 - validate_expert (local reproduction)
+        # 0 errors（第 3 项本地复现载体；非平台官方）
+        run: python3 scripts/validate_expert.py
+
+      - name: upload artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-artifacts-${{ matrix.python-version }}
+          path: |
+            evals/results/
+            *.log
+          if-no-files-found: ignore

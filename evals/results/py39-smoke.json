@@ -1,0 +1,42 @@
+{
+  "all_pass": true,
+  "captured_at": "2026-11-29T12:33:11+00:00",
+  "exit_code": 0,
+  "git_head": "3e48fc60df3647cdd29c6d3105383bf732441a2f",
+  "interpreter": "/Users/biodog/.local/share/uv/python/cpython-3.9.23-macos-aarch64-none/bin/python3.9",
+  "interpreter_source": "uv-managed",
+  "interpreter_version": "Python 3.9.23",
+  "items": [
+    {
+      "detail": "/Users/biodog/.local/share/uv/python/cpython-3.9.23-macos-aarch64-none/bin/python3.9 --version => Python 3.9.23",
+      "id": "interpreter.version",
+      "status": "ok"
+    },
+    {
+      "detail": "来源=uv-managed（本载体不回退系统 3.9.6）",
+      "id": "interpreter.source",
+      "status": "ok"
+    },
+    {
+      "detail": "run_tests.py rc=0, 结果=114/114（期望 114/114）",
+      "id": "gate.run_tests",
+      "status": "ok"
+    },
+    {
+      "detail": "run_benchmark.py rc=0, all_pass=True",
+      "id": "gate.run_benchmark",
+      "status": "ok"
+    },
+    {
+      "detail": "静态闭合检查无 3.10+ 语法风险",
+      "id": "check_static_closure",
+      "status": "ok"
+    },
+    {
+      "detail": "3.9.6 compileall 语法冒烟通过（辅助，不计入四项判据）",
+      "id": "syntax_smoke_396",
+      "status": "ok"
+    }
+  ],
+  "version": "1.8.2"
+}

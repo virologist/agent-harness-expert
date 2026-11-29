@@ -4,3 +4,6 @@ __pycache__/
 .claude/
 .remember/
 receipts/
+
+# 运行时状态机（团队流产出，非发布资产，禁止随包分发）
+.harness-kb/

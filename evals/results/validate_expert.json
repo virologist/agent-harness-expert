@@ -1,0 +1,37 @@
+{
+  "version": "1.8.2",
+  "git_head": "3e48fc60df3647cdd29c6d3105383bf732441a2f",
+  "captured_at": "2026-11-29T12:34:49.715365+00:00",
+  "interpreter": null,
+  "exit_code": 0,
+  "all_pass": true,
+  "errors": 0,
+  "warnings": 0,
+  "items": [
+    {
+      "id": "V1.required_files",
+      "status": "ok",
+      "detail": "必需文件齐全"
+    },
+    {
+      "id": "V2.plugin_schema",
+      "status": "ok",
+      "detail": "plugin.json schema 合法"
+    },
+    {
+      "id": "V3.team_structure",
+      "status": "ok",
+      "detail": "团队结构自洽"
+    },
+    {
+      "id": "V4.readme_gates",
+      "status": "ok",
+      "detail": "README 三道门禁口径行齐全"
+    },
+    {
+      "id": "V5.version_consistency",
+      "status": "ok",
+      "detail": "版本一致"
+    }
+  ]
+}
