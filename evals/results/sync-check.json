@@ -1,95 +1,15 @@
 {
-  "version": "1.8.2",
-  "git_head": "3e48fc60df3647cdd29c6d3105383bf732441a2f",
-  "captured_at": "2026-11-29T12:33:12.606974+00:00",
+  "version": "1.8.3",
+  "git_head": "0e270ed28a2a02a52a86c70f22f7a227525a77d5",
+  "captured_at": "2026-11-29T13:12:44.917881+00:00",
   "interpreter": null,
-  "exit_code": 1,
-  "all_pass": false,
+  "exit_code": 0,
+  "all_pass": true,
   "items": [
-    {
-      "path": ".github/workflows/ci.yml",
-      "kind": "missing",
-      "note": "目标源缺少该文件"
-    },
-    {
-      "path": "04-test/测试报告.md",
-      "kind": "missing",
-      "note": "目标源缺少该文件"
-    },
-    {
-      "path": "Makefile",
-      "kind": "missing",
-      "note": "目标源缺少该文件"
-    },
-    {
-      "path": "README.md",
-      "kind": "content-diff",
-      "note": "字节内容不一致"
-    },
-    {
-      "path": "evals/results/py39-smoke.json",
-      "kind": "missing",
-      "note": "目标源缺少该文件"
-    },
-    {
-      "path": "evals/results/sync-check.json",
-      "kind": "missing",
-      "note": "目标源缺少该文件"
-    },
-    {
-      "path": "evals/results/validate_expert.json",
-      "kind": "missing",
-      "note": "目标源缺少该文件"
-    },
-    {
-      "path": "scripts/check_sync.py",
-      "kind": "missing",
-      "note": "目标源缺少该文件"
-    },
-    {
-      "path": "scripts/run_py39_smoke.py",
-      "kind": "missing",
-      "note": "目标源缺少该文件"
-    },
-    {
-      "path": "scripts/validate_expert.py",
-      "kind": "missing",
-      "note": "目标源缺少该文件"
-    },
-    {
-      "path": "scripts/validate_expert.py",
-      "kind": "missing",
-      "note": "MIRROR 缺少关键门禁文件"
-    },
-    {
-      "path": "scripts/validate_expert.py",
-      "kind": "missing",
-      "note": "EXPERT 缺少关键门禁文件"
-    },
-    {
-      "path": ".github/workflows/ci.yml",
-      "kind": "missing",
-      "note": "MIRROR 缺少关键门禁文件"
-    },
-    {
-      "path": ".github/workflows/ci.yml",
-      "kind": "missing",
-      "note": "EXPERT 缺少关键门禁文件"
-    },
-    {
-      "path": ".gitignore",
-      "kind": "config-drift",
-      "note": "MIRROR 与 CANON 不一致（目标态：三源统一，CANON 为基准）；仅 CANON 有: ['', '# 运行时状态机（团队流产出，非发布资产，禁止随包分发）', '.harness-kb/']；仅 MIRROR 有: []"
-    },
-    {
-      "path": ".gitignore",
-      "kind": "config-drift",
-      "note": "EXPERT 与 CANON 不一致（目标态：三源统一，CANON 为基准）；仅 CANON 有: ['', '# 运行时状态机（团队流产出，非发布资产，禁止随包分发）', '.harness-kb/']；仅 EXPERT 有: []"
-    },
     {
       "path": "worktree",
       "kind": "uncommitted",
-      "note": "CANON 有未提交改动（10 项）:  M .gitignore;  M README.md; ?? .github/; ?? 02-design/; ?? 04-test/; ?? Makefile"
+      "note": "CANON 有未提交改动（1 项）:  M evals/results/sync-check.json"
     }
   ]
 }

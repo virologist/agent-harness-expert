@@ -1,7 +1,7 @@
 {
-  "version": "1.8.2",
-  "git_head": "3e48fc60df3647cdd29c6d3105383bf732441a2f",
-  "captured_at": "2026-11-29T12:34:49.715365+00:00",
+  "version": "1.8.3",
+  "git_head": "0e270ed28a2a02a52a86c70f22f7a227525a77d5",
+  "captured_at": "2026-11-29T13:14:11.729318+00:00",
   "interpreter": null,
   "exit_code": 0,
   "all_pass": true,
