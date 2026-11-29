@@ -11,8 +11,77 @@ on:
   workflow_dispatch: {}
 
 jobs:
-  gate:
+  # 守卫 extra：防有人删掉 3.9 后 CI 仍绿。
+  # ⚠ 必须在**独立非矩阵 job** 里断言：在矩阵 job 内 `matrix.python-version`
+  #   是当前 job 的单值（如 3.11），拿不到矩阵全集，对 3.11/3.12/3.13 三个 job
+  #   必然判定「缺 3.9」→ exit 1 → 恒红（本轮 CI 三次 run 全红的根因之一）。
+  # 故此处改为解析 workflow 文件本身的矩阵声明。
+  matrix-guard:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: assert matrix includes 3.9
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import re
+          import sys
+
+          text = open(".github/workflows/ci.yml", encoding="utf-8").read()
+          lines = text.splitlines()
+          KEY = re.compile(r"^(\s*)python-version:\s*(.*)$")
+          items = []
+          found = False
+          for i, line in enumerate(lines):
+              m = KEY.match(line)
+              if not m:
+                  continue
+              # 行首必须是矩阵键（注释里提到 python-version 不算），
+              # 且值必须是列表：流式 [...] 或块式后续 "- x" 行。
+              found = True
+              rest = m.group(2).strip()
+              if rest.startswith("["):
+                  buf = rest
+                  j = i
+                  while "]" not in buf and j + 1 < len(lines):
+                      j += 1
+                      buf += lines[j]
+                  inner = buf[buf.find("[") + 1: buf.rfind("]")] if "]" in buf else ""
+                  items = [x.strip().strip("\"'") for x in inner.split(",") if x.strip()]
+              else:
+                  base = len(m.group(1))
+                  for nxt in lines[i + 1:]:
+                      if not nxt.strip():
+                          continue
+                      ind = len(nxt) - len(nxt.lstrip())
+                      body = nxt.strip()
+                      if ind > base and body.startswith("-"):
+                          items.append(body[1:].strip().strip("\"'"))
+                      elif ind <= base:
+                          break
+              break
+          if not found or not items:
+              print("FORBIDDEN: 未能解析 python-version 矩阵声明（格式无法识别，"
+                    "不得当作通过）", file=sys.stderr)
+              sys.exit(1)
+          if not all(re.fullmatch(r"\d+\.\d+", v) for v in items):
+              print(f"FORBIDDEN: 矩阵项不是版本号形态：{items}", file=sys.stderr)
+              sys.exit(1)
+          if "3.9" not in items:
+              print(f"FORBIDDEN: 矩阵缺少 3.9（最低版本不得移除）；当前矩阵={items}",
+                    file=sys.stderr)
+              sys.exit(1)
+          print(f"OK: 矩阵含 3.9；当前矩阵={items}")
+          PY
+
+  gate:
+    # 3.9 / 3.11 / 3.12 / 3.13 在 ubuntu-22.04 上 setup-python 均有可用构建；
+    # ubuntu-latest 已滚到 26.04，无 3.9 构建产物——报错
+    # "The version '3.9' with architecture 'x64' was not found for Ubuntu 26.04"，
+    # 会让 3.9 job 恒红（本轮 CI 全红的根因之二）。
+    runs-on: ubuntu-22.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -20,17 +89,6 @@ jobs:
         python-version: ["3.9", "3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
-
-      - name: assert matrix includes 3.9
-        # 守卫 extra：防有人删掉 3.9 后 CI 仍绿。从 strategy 读取实际矩阵，
-        # 缺 3.9 立即失败，避免“最低版本”静默失守。
-        shell: bash
-        run: |
-          echo "matrix python-version: ${{ join(matrix.python-version, ',') }}"
-          case ",${{ join(matrix.python-version, ',') }}," in
-            *,3.9,*) echo "OK: 矩阵含 3.9" ;;
-            *) echo "FORBIDDEN: 矩阵缺少 3.9（最低版本不得移除）" >&2; exit 1 ;;
-          esac
 
       - uses: actions/setup-python@v5
         with:

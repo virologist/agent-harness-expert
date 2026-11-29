@@ -1,15 +1,9 @@
 {
   "version": "1.8.3",
-  "git_head": "0e270ed28a2a02a52a86c70f22f7a227525a77d5",
-  "captured_at": "2026-11-29T13:12:44.917881+00:00",
+  "git_head": "9e6f45c90ee07199498178ff845de8b17c685a33",
+  "captured_at": "2026-11-29T23:37:39.093663+00:00",
   "interpreter": null,
   "exit_code": 0,
   "all_pass": true,
-  "items": [
-    {
-      "path": "worktree",
-      "kind": "uncommitted",
-      "note": "CANON 有未提交改动（1 项）:  M evals/results/sync-check.json"
-    }
-  ]
+  "items": []
 }
