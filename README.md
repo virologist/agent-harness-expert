@@ -1,6 +1,6 @@
 # Agent Harness 全流程研发专家团
 
-> **版本**：v1.8.2（pytest 114/114 / evals 16/16 / validate 0 errors）
+> **版本**：v1.8.3（pytest 114/114 / evals 16/16 / validate 0 errors）
 > **v1.8.2 变更**：修复 state_io 旧 schema 崩溃与并发写数据丢失；修 7 项可靠性缺陷（表头缺失 fail-closed、JSON 损坏告警、--force 断点保护、非原子写、LibreOffice 静默吞异常）；wiki 根防污染护栏接入团队模板；确定性路径选路替代 find|head；版本号与 9 成员/114 测试内容对齐；补修 promote() 写回保真度（表前空行不丢、末尾换行按原样保留）+ 4 条回归测试
 > **EVAL 口径**：最新结果 = `evals/results/1.8.2.json`（16/16 PASS、total_questions=43）；`evals/results/1.8.1.json` = **有效历史归档**（total_questions=43，本批入库）；`evals/results/v1.8.1.json`（及同形 `v1.8.0.json`）= **废弃口径**（total_questions=0，旧版误用 `v` 前缀跑 benchmark 落盘的遗留），**勿引用**
 > **v1.8.1 变更（历史）**：恢复包根 `settings.json`（官方校验 1 error → 0 error）+ wiki lint 空目录明确报错。`settings.json` 属**发布源资产**：随 CANON 一起打包以过官方校验，但运行时从不读取（见下方「发布源纪律」）——历史口径与「缺失不视为错误」并不矛盾
@@ -32,9 +32,9 @@ Team 型（多角色协作团队）
 python3 -m pytest tests/ -q
 
 # 跑 evals benchmark（门禁）
-# 注意：--version 用**不带 v 前缀**的版本号（如 1.8.2），落盘即 results/1.8.2.json
+# 注意：--version 用**不带 v 前缀**的版本号（如 1.8.3），落盘即 results/1.8.3.json
 # 若误用 v 前缀，会生成 results/vX.Y.Z.json（total_questions=0 的**废弃口径**，勿引用）
-python3 evals/run_benchmark.py --version 1.8.2
+python3 evals/run_benchmark.py --version 1.8.3
 
 # 重生成 6 个 generated 样本（关键词与门禁同源）
 python3 evals/generate_samples.py
