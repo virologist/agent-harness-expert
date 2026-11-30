@@ -25,6 +25,8 @@ MODULES = [
     "test_harness_kb_init",
     "test_state_io",
     "test_promoted_checker",
+    "test_py39_smoke_gates",
+    "test_sync_check_a3",
 ]
 
 

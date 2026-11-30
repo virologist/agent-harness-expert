@@ -5,7 +5,8 @@
     0. 解释器身份门（fail-closed 前置门，在 resolve_interpreter 内硬拦）：
        解析出的 --version 必须含主口径 "3.9.23"，否则抛 UntrustedResult →
        退出码 2。可失败输入：--prefer 3.9.6 / 假 uv 指向系统解释器。
-    1. run_tests.py 在 uv 3.9.23 下输出 114/114 且退出码 0；
+    1. run_tests.py 在 uv 3.9.23 下全数通过（计数取 tests/run_tests.py 内
+       MODULES 实际用例数，不做跨源硬编码）且退出码 0；
     2. run_benchmark.py 在 uv 3.9.23 下 16/16 且退出码 0。
 
 事实记录（不参与判据，仅落盘留证）：
@@ -51,7 +52,54 @@ _PREFER = "3.9.23"
 # "改判据"是同一个变量——把 _PREFER 下调成 3.9.6 时门禁随之漂移、3.9.6 全绿
 # 放行（实测过，见 SUG-01 修复记录）。守卫不得与被守卫对象同源可变（PK-schema-002）。
 _REQUIRED_VERSION = "3.9.23"
-_EXPECTED_TESTS = "114/114"
+# 判据 1 期望计数（A-1 连带）：不再硬编码 "114/114" 字面量——测试计数随用例增长，
+# 字面量与 run_tests.py 内容是两处独立事实，加测试忘改这里门禁即恒红（口径漂移）。
+# 正解：从 run_tests.py 源码解析其 MODULES 清单，动态统计 test_ 函数数作为期望值；
+# 与被守卫对象同源（PK-schema-003 反例的镜像场景——判据反而要**跟随**被守卫对象，
+# 而非反向锁死一个会过期的数字）。解析失败显式抛错，不用 0 兜底（宁红勿假绿）。
+_RUN_TESTS_PATH = _DEFAULT_ROOT / "tests" / "run_tests.py"
+
+
+def _expected_test_summary() -> str:
+    """从 tests/run_tests.py 解析 MODULES，动态统计 test_ 用例数 → "N/N"。
+
+    run_tests.py 的计数口径 = sorted(dir(mod)) 里以 test_ 开头且 callable 的项，
+    本函数用同一口径解析源码统计，保证两边一致；源码形态变化导致解析失败时
+    显式抛 ValueError（调用方转 UntrustedResult 语义的报错文案），绝不静默兜底。
+    """
+    try:
+        tree = ast.parse(_RUN_TESTS_PATH.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError) as e:
+        raise ValueError(f"无法解析 {_RUN_TESTS_PATH}: {e}") from e
+    modules: list[str] | None = None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "MODULES" for t in node.targets
+        ):
+            if isinstance(node.value, (ast.List, ast.Tuple)):
+                modules = [
+                    elt.value for elt in node.value.elts
+                    if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+                ]
+            break
+    if modules is None:
+        raise ValueError(f"{_RUN_TESTS_PATH} 中未找到 MODULES 字面列表")
+    total = 0
+    for name in modules:
+        mod_path = _RUN_TESTS_PATH.parent / f"{name}.py"
+        try:
+            mod_tree = ast.parse(mod_path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError) as e:
+            raise ValueError(f"无法解析测试模块 {mod_path}: {e}") from e
+        total += sum(
+            1 for n in mod_tree.body
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and n.name.startswith("test_")
+        )
+    return f"{total}/{total}"
+
+
+_EXPECTED_TESTS = _expected_test_summary()
 
 
 class UntrustedResult(Exception):
@@ -103,12 +151,29 @@ def _run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
         raise UntrustedResult(f"子进程启动失败: {cmd[0]}: {e}") from e
 
 
+def _identity_gate_passes(version: str) -> bool:
+    """身份门（A-2）：先提取 "Python X.Y.Z" 再与 _REQUIRED_VERSION 等值比较。
+
+    旧法（词边界 ``\\\\b{v}\\\\b``）放行了 3.9.23.1 / 3.9.23-dev / 3.9.23+local——
+    ``\\\\b`` 在这些后缀字符（`.`/`-`/`+` 均非单词字符）前成立，语义上是"包含同前缀
+    的其它版本"，非"就是该版本"。先提取 ``Python (\\\\d+\\\\.\\\\d+\\\\.\\\\d+)`` 再 ==
+    比较是主理人裁决的骨架；但裸提取对任意后缀都会**贪婪截断**（`-dev`/`+local`
+    不进提取组、组值照样等于 3.9.23 而假放行；`.1`/`231.4` 四段式截前三段同理），
+    故提取组后追加右边界负向类 ``(?![+\\\\-.\\\\w])``：版本段之后不得再出现任何
+    版本式字符（加号/连字符/点/字母数字下划线）——四段式、dev/local 后缀一律
+    拒绝；版本串后跟空白或圆括号元信息（如 "Python 3.9.23 (main, ...)"）仍放行。
+    判据仍绑定独立常量 _REQUIRED_VERSION（PK-schema-003），"改目标"不等价于"改判据"。
+    """
+    m = re.search(r"Python (\d+\.\d+\.\d+)(?![+\-.\w])", version)
+    return bool(m and m.group(1) == _REQUIRED_VERSION)
+
+
 def resolve_interpreter(prefer: str = _PREFER, uv_bin: str = _DEFAULT_UV) -> InterpreterInfo:
     """优先 uv 托管 prefer（3.9.23）；失败重试 1 次；仍失败抛 UntrustedResult。
 
-    绝不回退系统 python（D-02）。身份门在此 fail-closed：version 不含主口径
-    3.9.23 即抛 UntrustedResult（退出码 2），因此本函数正常返回时身份已确定，
-    下游不得再拿 source / is_py39 当判据（无失败输入 = 恒真）。
+    绝不回退系统 python（D-02）。身份门在此 fail-closed：--version 提取出的
+    Python X.Y.Z 不等于主口径 3.9.23 即抛 UntrustedResult（退出码 2），因此本函数
+    正常返回时身份已确定，下游不得再拿 source / is_py39 当判据（无失败输入 = 恒真）。
     source 仅为事实记录（恒为 uv-managed，path 必来自 uv python find）。
     """
     uv = Path(uv_bin)
@@ -143,13 +208,14 @@ def resolve_interpreter(prefer: str = _PREFER, uv_bin: str = _DEFAULT_UV) -> Int
     # 3.9.6（/usr/bin/python3 或 uv 缓存）缺 pytest、注解依赖 future import，
     # 绝非门禁解释器（D-02/D-11）。判据绑定独立常量 _REQUIRED_VERSION 而非
     # _PREFER：否则下调 install 目标即等于下调判据，门禁随目标漂移。
-    # 用词边界正则整体匹配版本号，而非裸子串 in —— 子串会放过 "3.9.230"/"13.9.23"
-    # 这类包含关系造成的假命中（3.9.230 并非 3.9.23）。
-    # 解析出的 version 不含 3.9.23 → 直接判不可信（rc=2），绝不产出 uv-managed 绿。
-    if not re.search(rf"\b{re.escape(_REQUIRED_VERSION)}\b", version):
+    # A-2（复验报告-R2 建议 S-2）：改「先提取再等值比较」——词边界 \b 会放行
+    # "3.9.23.1"/"3.9.23-dev"/"3.9.23+local"（\b 在 . - + 等非单词字符前成立）；
+    # 等值比较只认"就是 3.9.23"，任何后缀一律拒绝（实测见 tests 回归用例）。
+    # 解析出的版本不等于 3.9.23 → 直接判不可信（rc=2），绝不产出 uv-managed 绿。
+    if not _identity_gate_passes(version):
         raise UntrustedResult(
-            f"解释器版本 {version!r} 不含主口径 {_REQUIRED_VERSION}；3.9.6 等其它版本"
-            f"不得充当门禁解释器（D-02），拒绝放行"
+            f"解释器版本 {version!r} 不是主口径 {_REQUIRED_VERSION}；3.9.6 及任何"
+            f"其它版本/后缀变体不得充当门禁解释器（D-02），拒绝放行"
         )
     return InterpreterInfo(path=path, version=version, source="uv-managed", is_py39=is_py39)
 
@@ -185,7 +251,7 @@ def run_suite(interpreter: str, root: Path, timeout: int = 180, version: str = "
     summary_re = re.compile(r"结果:\s*通过\s*(\d+)\s*/\s*(\d+)")
     timeout_hit = False
 
-    # run_tests.py（纯标准库，无需 pytest 口径即可跑 114/114）
+    # run_tests.py（纯标准库，无需 pytest 口径即可跑全量计数）
     try:
         t = _run([interpreter, str(root / "tests/run_tests.py")], timeout=timeout)
     except UntrustedResult:
@@ -240,6 +306,91 @@ def _uses_union_annotation(tree: ast.AST) -> bool:
     )
 
 
+# 类型性内建名集合：表达式型 X|Y 判据用。保守列举——集合里没有的名字一律
+# 按「不类型性」处理（宁漏报勿假阳性）；遇到不在集合内的名字时整体不报。
+_TYPEISH_BUILTINS = frozenset({
+    "int", "float", "complex", "bool", "str", "bytes", "bytearray",
+    "list", "tuple", "dict", "set", "frozenset", "object", "type",
+})
+# typing 模块成员同理保守列举（A-1 判据限定，与内置名单同纪律）
+_TYPEISH_TYPING = frozenset({"Optional", "Union", "List", "Dict", "Set", "Tuple",
+                             "FrozenSet", "Callable", "Iterable", "Iterator",
+                             "Sequence", "MutableMapping", "Mapping", "Any"})
+
+
+def _is_typeish(node: ast.expr, typing_aliases: frozenset[str] = frozenset()) -> bool:
+    """判定节点是否「类型性」：X|Y 表达式判据的核心保守谓词。
+
+    类型性 = None 常量、已知内建类型名、typing 成员、或「类型性值上的成员访问 /
+    下标订阅」。Attribute 链两种入口：① 根名是 typing 的模块别名（``import
+    typing as t`` 后的 ``t.Optional[int]``——别名集由 _typing_aliases 从
+    Import 节点静态收集）；② 属性名本身是已知 typing 成员（``xxx.Optional``）。
+    纯数字/字符串常量、白名单外的裸 Name（含 ``np.ndarray`` 这类未知根）都不算
+    类型性——``x = 1 | 2`` 由此判负；不确定一律不报（宁漏勿假阳）。
+    """
+    if isinstance(node, ast.Constant):
+        return node.value is None
+    if isinstance(node, ast.Name):
+        # 名称型：仅接受已知内建类型名 / typing 成员；未知名字不判定为类型性
+        # （宁漏勿假阳——变量别名如 a = int; a | None 这类间接形态留待人工）
+        return node.id in _TYPEISH_BUILTINS or node.id in _TYPEISH_TYPING
+    if isinstance(node, ast.Attribute):
+        # 属性链：根是 typing 别名且属性名为已知 typing 成员（t.Optional 等），
+        # 或属性名本身是已知 typing 成员（保守：不在成员名单里的属性不判定）
+        if node.attr in _TYPEISH_TYPING and (
+            (isinstance(node.value, ast.Name)
+             and (node.value.id in _TYPEISH_TYPING or node.value.id in typing_aliases))
+        ):
+            return True
+        return _is_typeish(node.value, typing_aliases)
+    if isinstance(node, ast.Subscript):
+        return _is_typeish(node.value, typing_aliases)
+    return False
+
+
+def _typing_aliases(tree: ast.AST) -> frozenset[str]:
+    """收集指向 typing 模块的别名名（``import typing as t`` → {"t","typing"}）。"""
+    aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "typing":
+                    aliases.add(alias.asname or alias.name)
+    return frozenset(aliases)
+
+
+def _union_expression_hits(tree: ast.AST) -> list[str]:
+    """检测「赋值表达式」里的 X|Y（A-1 新增独立判定，与注解位置判定互补）。
+
+    背景（待办清单 A-1）：``MyT = int | None`` 这类模块级/函数级赋值表达式在
+    3.9 下模块导入求值时直接 TypeError，而 compileall 只查语法层照样放过——
+    旧判定 _uses_union_annotation 只遍历注解位置，恰好漏掉这一类。
+    覆盖：Assign.value 与 AnnAssign.value 内的 BinOp(BitOr)。
+
+    保守判据（防位运算误报，``x = 1 | 2`` 必须不报）：只认「所有操作数均为
+    类型性节点」的 BitOr——None 常量 / 已知内建类型名 / typing 成员 / 其上的
+    Attribute / Subscript。任何不确定（未知名字、未知节点形态）一律不报，
+    宁漏勿假阳。**注意**：本判定不看未来态——表达式在 3.9 是立即求值的，
+    ``from __future__ import annotations`` 对它无效，因此调用方文案绝不提示
+    加 future import（见 check_static_closure 内 union_expr 文案）。
+    """
+    hits: list[str] = []
+    typing_aliases = _typing_aliases(tree)
+    for node in ast.walk(tree):
+        value = None
+        if isinstance(node, ast.Assign):
+            value = node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            value = node.value
+        if value is None:
+            continue
+        for sub in ast.walk(value):
+            if isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.BitOr):
+                if all(_is_typeish(op, typing_aliases) for op in (sub.left, sub.right)):
+                    hits.append(f"第 {sub.lineno} 行赋值表达式使用了 X|Y")
+    return hits
+
+
 def check_static_closure(root: Path) -> list[str]:
     """静态闭合检查（辅助证据，不替代实测）：3.10+ 语法与 future import 覆盖。"""
     notes: list[str] = []
@@ -263,6 +414,14 @@ def check_static_closure(root: Path) -> list[str]:
         # PEP 604 联合注解（X | Y）在 3.9 需 future annotations 才能延迟求值
         if _uses_union_annotation(tree) and not has_future:
             notes.append(f"{rel}: 使用 X|Y 注解但缺 from __future__ import annotations")
+        # A-1 独立判定 + 独立文案：赋值表达式型 X|Y 在 3.9 导入求值时直接 TypeError，
+        # future import 对表达式无效（只延迟注解求值）——文案绝不提示加 future，
+        # 套错文案等于给错误修复指引（待办清单 A-1 明令）。指路 Optional/Union 或升 3.10。
+        for hit in _union_expression_hits(tree):
+            notes.append(
+                f"{rel}: {hit}，3.9 无法求值；需改用 typing.Optional/Union "
+                f"或提升最低版本到 3.10（from __future__ import annotations 对表达式无效）"
+            )
     return notes
 
 
@@ -317,7 +476,7 @@ def _write_result(out_path: Path, root: Path, info: InterpreterInfo | None,
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description="F-03：uv 3.9.23 实测载体（114/114 + 16/16，主口径判据全绿才放行）"
+        description=f"F-03：uv 3.9.23 实测载体（{_EXPECTED_TESTS} + 16/16，主口径判据全绿才放行）"
     )
     ap.add_argument("--root", default=os.environ.get("AHE_CANON_ROOT", str(_DEFAULT_ROOT)),
                     help="CANON 根（默认脚本上一级）")
@@ -357,7 +516,7 @@ def main(argv: list[str] | None = None) -> int:
         version = _read_version(root)
         suite = run_suite(str(venv_py), root, version=version)
 
-        # 判据 2：114/114
+        # 判据 2：run_tests 全数通过（期望计数 _EXPECTED_TESTS 动态解析）
         t_ok = suite.test_exit == 0 and suite.test_summary == _EXPECTED_TESTS
         items.append(CheckResult(
             "gate.run_tests", "ok" if t_ok else "error",
@@ -380,7 +539,7 @@ def main(argv: list[str] | None = None) -> int:
         ))
         items.append(_syntax_smoke_396(root))
 
-        # 判据只剩两项，且两项都具备可失败输入（114/114 缺失、16/16 不达标、
+        # 判据只剩两项，且两项都具备可失败输入（计数缺失/不达标、16/16 不达标、
         # 任一侧退出码非 0 都会红）。解释器身份不在此重复与运算——resolve_interpreter
         # 已 fail-closed 前置（非 3.9.23 → rc=2），再叠加 source=="uv-managed"
         # 或 is_py39 只是恒真断言，等于没检查（SUG-01）。

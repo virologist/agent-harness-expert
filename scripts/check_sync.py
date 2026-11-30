@@ -7,7 +7,9 @@
   A. CANON↔MIRROR：git HEAD parity + status；未提交改动单列 uncommitted note，
      与 HEAD 漂移区分（不误判为漂移）。
   B. CANON↔EXPERT_DIR：逐文件比对（排除集见 §10.2）；6 个符号链接 fixture 用
-     islink + readlink + 目标存在性判定，不用字节比对；运行时目录不进比对。
+     islink + readlink + 目标存在性判定，不用字节比对；运行时目录不进比对；
+     自指归档 JSON（evals/results/sync-check.json）比对时剔除纯易变时间戳字段
+     （captured_at）后比语义内容（A-3 裁决方案 3，防自指 content-diff）。
   C. 关键门禁文件三源存在性：run_tests.py / run_benchmark.py / validate_expert.py / ci.yml。
   D. 配置口径漂移（必检，error 级）：CANON↔MIRROR、CANON↔EXPERT 逐一比对
      .gitignore 内容，差异判 config-drift。目标态写死为三源统一（CANON 为基准，
@@ -58,6 +60,19 @@ CRITICAL_FILES = [
 ]
 # 配置口径文件（D 必检）
 CONFIG_FILES = [".gitignore"]
+# A-3 自指消解：JSON 比对时剔除的「纯易变字段」单一事实源。
+# 背景（待办清单 A-3 / PK-release-004）：sync-check.json 参与三源比对，同时每次
+# 运行都改写自身 captured_at ⇒ 跑完 check_sync 必然产生一处 content-diff + 一处
+# uncommitted note（实测复现：第一次 rc=0 但改写归档，第二次即报
+# [content-diff] evals/results/sync-check.json，rc=1）。破法（主理人裁决方案 3）：
+# 比对时忽略易变时间戳字段——先解析 JSON、剔除 VOLATILE_JSON_FIELDS 后比语义
+# 内容，保住 D-10「结果 JSON 入 git」约束，且**不动 EXCLUDE 排除集**（§10.2
+# 单一事实源纪律，04-test 具独立审计价值，不在本改动范围）。
+# 边界：语义层（除时间戳外）任何漂移照常报 content-diff——本剔除集不是"JSON
+# 差异豁免"，只豁免"纯运行时刻"这一个维度。
+VOLATILE_JSON_FIELDS = frozenset({"captured_at"})
+# 命中该集合的 JSON 归档文件（相对路径；精确匹配，防通配误伤合法产物——PK-ci-001）
+VOLATILE_JSON_FILES = frozenset({"evals/results/sync-check.json"})
 # 注：7 个 design_*.md fixture 中，6 个是 symlink、1 个
 # (design_boundary_headings_only.md) 是普通文件；一律按实际 is_symlink() 动态判定，
 # 不按文件名前缀假设，避免误伤普通文件 fixture。
@@ -168,6 +183,32 @@ def _compare_symlink(rel: str, src_link: Path, dst_link: Path) -> list[DiffItem]
     return diffs
 
 
+def _json_content_equal(sp: Path, dp: Path) -> bool | None:
+    """JSON 语义比对：剔除 VOLATILE_JSON_FIELDS 后比结构化内容。
+
+    返回 True/False = 语义判定结论；返回 None = 解析失败（任意一侧非 JSON、
+    畸形、编码异常），调用方**回退字节比对**（绝不把"解析不了"当"内容一致"——
+    与 PK-contract-002 同型纪律：不用兜底值伪装结论）。比对前先检查两侧是否
+    同为合法 JSON：一侧合法一侧畸形本身就是 content-diff，走字节比对自然报出。
+    """
+    try:
+        left = json.loads(sp.read_text(encoding="utf-8"))
+        right = json.loads(dp.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+
+    def strip_volatile(obj):
+        """递归剔除易变字段（当前仅顶层 captured_at 一类；保留结构防御性递归）。"""
+        if isinstance(obj, dict):
+            return {k: strip_volatile(v) for k, v in obj.items()
+                    if k not in VOLATILE_JSON_FIELDS}
+        if isinstance(obj, list):
+            return [strip_volatile(x) for x in obj]
+        return obj
+
+    return strip_volatile(left) == strip_volatile(right)
+
+
 def compare_trees(src: Path, dst: Path) -> list[DiffItem]:
     """逐文件比对两棵目录树；符号链接按专门逻辑判定，不按字节。
 
@@ -175,6 +216,8 @@ def compare_trees(src: Path, dst: Path) -> list[DiffItem]:
     以免调用方传入自定义集而把 .gitignore 等配置口径文件漏出比对范围（那会让
     D 段 config-drift 守卫静默失效）。配置口径文件（CONFIG_FILES）在下方单独
     排除，转由 _compare_config 专用判定。
+    A-3：命中 VOLATILE_JSON_FILES 的 JSON 走 _json_content_equal 语义比对
+    （剔除 captured_at 后比较），其余文件维持字节比对不变。
     """
     diffs: list[DiffItem] = []
     if not src.is_dir() or not dst.is_dir():
@@ -219,9 +262,18 @@ def compare_trees(src: Path, dst: Path) -> list[DiffItem]:
                                       "目标为符号链接、源为普通文件（或缺失）"))
             continue
 
-        # 普通文件字节比对
+        # 普通文件比对：A-3 命中自指归档（如 sync-check.json）走 JSON 语义比对，
+        # 剔除纯易变字段（captured_at）后比较——时间戳漂移不再自造 content-diff；
+        # 语义层（exit_code / items / git_head 等）漂移照常报。解析失败回退字节
+        # 比对（None ≠ True，"解析不了"绝不当"内容一致"兜底）。其余文件不变。
         try:
-            if sp.read_bytes() != dp.read_bytes():
+            if rel in VOLATILE_JSON_FILES:
+                equal = _json_content_equal(sp, dp)
+                if equal is None:
+                    equal = sp.read_bytes() == dp.read_bytes()
+                if not equal:
+                    diffs.append(DiffItem(rel, "content-diff", "语义内容不一致（已剔除易变时间戳字段后仍不同）"))
+            elif sp.read_bytes() != dp.read_bytes():
                 diffs.append(DiffItem(rel, "content-diff", "字节内容不一致"))
         except OSError as exc:
             diffs.append(DiffItem(rel, "content-diff", f"读取失败: {exc}"))
