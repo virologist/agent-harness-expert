@@ -120,3 +120,76 @@ make gate
 ```bash
 zip -r agent-harness-expert.zip agent-harness-expert -x "*.DS_Store" -x "__MACOSX*"
 ```
+
+## 推送到远端
+
+> **为什么走 SSH**：本仓库含 `.github/workflows/ci.yml`，而 GitHub 对「含 workflow 文件的提交」有额外权限要求——**在当前 token 下**，用 HTTPS 推送会被拒绝。当前 `gh auth status` 的 token scopes 是 `'gist', 'read:org', 'repo'`——**不含 `workflow`**，这就是被拒的原因；补上该 scope 后 HTTPS 同样可用（见下方备选路径）。日常推送因此一律走**同一仓库的 SSH URL 显式推送**：不改 `origin`、推 master **不需要 `--force`**、不动任何现有配置。
+
+被拒时的报错**关键片段**（折行与措辞随 git / GitHub 版本略有差异，核心是末尾那半句）：
+
+```text
+! [remote rejected] master -> master (refusing to allow an OAuth App to
+create or update workflow `.github/workflows/ci.yml` without 'workflow' scope)
+```
+
+**先自检 SSH 连通性**（避免第一次推就卡在密钥上）：
+
+```bash
+ssh -T git@github.com   # 期望：Hi <用户名>! You've successfully authenticated...
+```
+
+**打 tag——发版 tag 必须是 annotated**：
+
+```bash
+git tag -a v1.9.0 -m "v1.9.0: <一句话说明>"
+```
+
+> **为什么必须 `-a`**：annotated tag 携带**打 tag 者、时间与说明**，可被审计、也是 Release 的依据；且只有 annotated tag 才会在 `ls-remote` 里多出一行 `^{}` 解引用。`git tag <name>`（lightweight）不带这些元信息，只适合本地临时标记，**不得用于发版**。
+
+**推 master 与 tag**（真实仓库 URL，可直接复制执行）：
+
+```bash
+# 推 master：无需 --force
+git push git@github.com:virologist/agent-harness-expert.git master
+
+# 推 tag：首次推送无需 --force
+git push git@github.com:virologist/agent-harness-expert.git refs/tags/v1.9.0
+
+# tag 被移动后重推：仅在此情形容忍 --force（红线见下）
+git push --force git@github.com:virologist/agent-harness-expert.git refs/tags/v1.9.0
+```
+
+> **移 tag 的红线——三条必须同时满足才允许 `--force`**：
+> ① 是**自己刚打**的版本 tag；
+> ② 该 tag **尚未被任何人下载或引用**；
+> ③ **一次只 force 一个 ref**，且必须写全名 `refs/tags/<具体名>`——**禁止**让 `--force` 作用到多个 ref、**禁止** `--mirror`（它会把本地全部 ref 镜像到远端，连远端多余的 ref 一并删除）。
+>
+> 原因：tag 一旦被外部引用（他人 clone / 归档 / Release 资产），强移会让对方后续拉到的内容与引用时**完全不同**，直接破坏可追溯性。
+
+**推送后核验**——用 `git ls-remote` 对账远端分支与 tag（下例用当前远端的真实 tag `v1.8.3`，可立即复现；推自己的版本时换成对应版本号即可）：
+
+```bash
+git ls-remote git@github.com:virologist/agent-harness-expert.git \
+  refs/heads/master refs/tags/v1.8.3 'refs/tags/v1.8.3^{}'
+```
+
+`^{}` 行**是否存在、是否与本体不同**，取决于 tag 类型——**没有一套说法能套所有 tag**：
+
+| tag 类型 | 创建方式 | `refs/tags/X` | `refs/tags/X^{}` | `ls-remote` 输出 |
+|---|---|---|---|---|
+| **annotated** | `git tag -a` | tag object 的 SHA | 它指向的 **commit** | 两行，且**两者不同** |
+| **lightweight** | `git tag` | 直接是 **commit** SHA | 与左侧**同一个 SHA** | 只一行，**不出现 `^{}`** |
+
+本仓现状即是两种并存：`v1.8.1` / `v1.8.2` / `v1.8.3` 为 annotated（本体 ≠ `^{}`，如 `v1.8.3` 本体 `a70801a`、`^{}` 为 `2302dc1`）；`v1.6.0` / `v1.7.0` / `v1.7.2` 为 lightweight（两者相同，远端只回一行）。**因此不要凭「两个 SHA 不一样」就判定同步失败**——先确认 tag 类型。
+
+核对「tag 到底指向哪个 commit」统一用 `git rev-parse vX.Y.Z^{}`，它对 annotated 与 lightweight **都成立**；若直接拿本体 SHA 与 HEAD 比，遇到 annotated tag 会误判成「与 HEAD 不一致」。
+
+**备选：改回 HTTPS（可选路径）**——确有需要走 HTTPS 时，须先补授权，**需交互授权**、无法在脚本里静默完成：
+
+```bash
+gh auth refresh -h github.com -s workflow
+```
+
+> 此项为可选路径；**当前团队约定以 SSH 为准**，日常发布不必执行。
+
+**顺序提示**：发布链完整顺序是「本地门禁全绿 → commit → 打/移 tag → push master + tag → 三源同步 → `make sync-check` 转绿 → GitHub Release」。三源同步的具体校验方式见上方「门禁使用」章节。
