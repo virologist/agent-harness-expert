@@ -64,13 +64,20 @@ CONFIG_FILES = [".gitignore"]
 # 背景（待办清单 A-3 / PK-release-004）：sync-check.json 参与三源比对，同时每次
 # 运行都改写自身 captured_at ⇒ 跑完 check_sync 必然产生一处 content-diff + 一处
 # uncommitted note（实测复现：第一次 rc=0 但改写归档，第二次即报
-# [content-diff] evals/results/sync-check.json，rc=1）。破法（主理人裁决方案 3）：
-# 比对时忽略易变时间戳字段——先解析 JSON、剔除 VOLATILE_JSON_FIELDS 后比语义
-# 内容，保住 D-10「结果 JSON 入 git」约束，且**不动 EXCLUDE 排除集**（§10.2
-# 单一事实源纪律，04-test 具独立审计价值，不在本改动范围）。
-# 边界：语义层（除时间戳外）任何漂移照常报 content-diff——本剔除集不是"JSON
-# 差异豁免"，只豁免"纯运行时刻"这一个维度。
-VOLATILE_JSON_FIELDS = frozenset({"captured_at"})
+# [content-diff] evals/results/sync-check.json，rc=1）。破法（主理人裁决方案 3
+# 「剔除 captured_at 及其它纯易变字段」）：比对时先解析 JSON、剔除
+# VOLATILE_JSON_FIELDS 后比语义内容，保住 D-10「结果 JSON 入 git」约束，且
+# **不动 EXCLUDE 排除集**（§10.2 单一事实源纪律，04-test 具独立审计价值）。
+# 入集判据（"纯易变"的边界）：字段描述的是「探针在何时/何 HEAD 上采集」，属于
+# 运行时自我指涉元数据，不是需要三源对齐的内容——
+#   captured_at：每次运行必然变化（时点戳）；
+#   git_head：每次运行写入当时 HEAD，归档提交后必然落后一笔、永远追不平
+#     （实测：对齐态第二次运行即因 git_head 4618565≠e78ccb8 报语义不一致）。
+# 零检测增益论证：真实的三源 commit 漂移由 A 段 read_head 实时 parity 硬校验
+# 独立守护（error 级），归档内的 git_head 对该守卫无任何补充——剔除它不放过
+# 任何真实漂移。语义层（version / exit_code / all_pass / items）仍全量比对：
+# 本剔除集不是"JSON 差异豁免"，只豁免"纯运行时刻"这一个维度。
+VOLATILE_JSON_FIELDS = frozenset({"captured_at", "git_head"})
 # 命中该集合的 JSON 归档文件（相对路径；精确匹配，防通配误伤合法产物——PK-ci-001）
 VOLATILE_JSON_FILES = frozenset({"evals/results/sync-check.json"})
 # 注：7 个 design_*.md fixture 中，6 个是 symlink、1 个
@@ -198,7 +205,7 @@ def _json_content_equal(sp: Path, dp: Path) -> bool | None:
         return None
 
     def strip_volatile(obj):
-        """递归剔除易变字段（当前仅顶层 captured_at 一类；保留结构防御性递归）。"""
+        """递归剔除 VOLATILE_JSON_FIELDS 内的纯易变字段（防御性递归到嵌套结构）。"""
         if isinstance(obj, dict):
             return {k: strip_volatile(v) for k, v in obj.items()
                     if k not in VOLATILE_JSON_FIELDS}

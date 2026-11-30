@@ -80,9 +80,10 @@ def test_a3_unparsable_json_falls_back_to_bytes():
 
 
 def test_a3_volatile_constant_is_single_source_of_truth():
-    """VOLATILE_JSON_FIELDS 只含 captured_at；命中文件集为精确路径（防通配误伤）。"""
-    eq(set(_cs.VOLATILE_JSON_FIELDS), {"captured_at"},
-       "易变字段集合应恰为 captured_at")
+    """易变字段集 = captured_at + git_head（两者均为运行时自我指涉元数据）；
+    命中文件集为精确路径（防通配误伤——PK-ci-001 纪律）。"""
+    eq(set(_cs.VOLATILE_JSON_FIELDS), {"captured_at", "git_head"},
+       "纯易变字段集合应恰为 captured_at 与 git_head")
     eq(set(_cs.VOLATILE_JSON_FILES), {"evals/results/sync-check.json"},
        "易变归档文件集应为精确相对路径")
 
