@@ -1,9 +1,11 @@
-"""run_py39_smoke.py A-1/A-2 修正的回归测试（PK-guard-002 正样本探针纪律）。
+"""run_py39_smoke.py A-1/A-2/S-1 修正的回归测试（PK-guard-002 正样本探针纪律）。
 
-背景（待办清单 v1.8.3 收尾 A-1/A-2，复验报告-R2 建议 S-1/S-2）：
+背景（待办清单 v1.8.3 收尾 A-1/A-2，复验报告-R2 建议 S-1/S-2，S-1 已立项裁决）：
   A-1 旧判定 _uses_union_annotation 只遍历注解位置，``MyT = int | None`` 这类
       赋值表达式漏检（3.9 导入求值 TypeError，compileall 也放过）；
-  A-2 旧身份门词边界 ``\\b3.9.23\\b`` 放行 3.9.23.1 / 3.9.23-dev / 3.9.23+local。
+  A-2 旧身份门词边界 ``\\b3.9.23\\b`` 放行 3.9.23.1 / 3.9.23-dev / 3.9.23+local；
+  S-1 walrus 形态 ``if (w := int | None)``（ast.NamedExpr）与赋值表达式同族，
+      3.9 导入求值同样 TypeError，已纳入 _union_expression_hits 收集范围。
 
 样本三分类纪律（PK-guard-002）：正样本（应命中）/ 负样本（带抑制条件的已修写法）/
 干扰样本（形似但不应命中）。真实库全绿不算验证——真实库恰好没有触发条件。
@@ -126,6 +128,84 @@ def test_a1_closure_message_never_suggests_future_import():
         contains(joined, "对表达式无效", "文案必须明示 future import 对表达式无效")
     finally:
         ws.cleanup()
+
+
+# ---------------------------------------------------------------------------
+# S-1 walrus（NamedExpr）形态：纳入收集族谱，与 Assign/AnnAssign 同判据
+# ---------------------------------------------------------------------------
+
+def test_s1_walrus_union_detected_in_all_contexts():
+    """正样本（S-1 验收 1）：模块级/函数级/类体三种上下文的 walrus X|Y 必须报出。"""
+    for src in ("if (w := int | None):\n    pass\n",
+                "def f():\n    if (w := int | None):\n        pass\n",
+                "class C:\n    if (w := int | None):\n        pass\n",
+                "while (w := int | None):\n    break\n",
+                "vals = [y for x in data if (y := x) or (z := int | None)]\n"):
+        hits = _hits(src)
+        is_true(len(hits) > 0, f"walrus 正样本必须报出: {src!r}（实际: {hits}）")
+
+
+def test_s1_walrus_hits_message_marks_form_and_complies():
+    """文案合规（S-1 验收 1 后半）：note 指向 Optional/Union 或升 3.10、
+    明示 future import 对表达式无效、绝不出现「加 future」修复指引；
+    note 中标注 walrus 形态便于定位（标注允许，指引禁止）。"""
+    hits = _hits("if (w := int | None):\n    pass\n")
+    is_true(len(hits) == 1, f"单条 walrus 命中恰好 1 条，实际 {len(hits)}")
+    contains(hits[0], "walrus", "命中描述应标注 walrus 形态便于定位")
+    contains(hits[0], "使用了 X|Y", "命中描述须保留 X|Y 核心描述")
+    ws = Workspace()
+    try:
+        ws.write("bad.py", "if (w := int | None):\n    pass\n")
+        notes = _mod.check_static_closure(ws.path)
+        is_true(len(notes) >= 1, "walrus 形态 X|Y 必须产生 note")
+        joined = "\n".join(notes)
+        contains(joined, "typing.Optional/Union", "文案必须指向 Optional/Union 修复")
+        contains(joined, "3.10", "文案必须给出升 3.10 备选")
+        contains(joined, "对表达式无效", "文案必须明示 future import 对表达式无效")
+        # 反查禁令：文案中 future 的唯一合法出现是「对表达式无效」的否定语境
+        for line in joined.splitlines():
+            if "future" in line:
+                contains(line, "对表达式无效",
+                         "出现 future 的行必须是「无效」否定语境，不得是修复指引")
+    finally:
+        ws.cleanup()
+
+
+def test_s1_walrus_non_typeish_value_not_reported():
+    """负样本（S-1 验收 2）：walrus 但值不是类型性 BitOr → 不报（含未知函数调用）。"""
+    for src in ("if (w := f(x)):\n    pass\n",
+                "if (n := len(data)) > 10:\n    pass\n",
+                "while (chunk := read(size)):\n    pass\n",
+                "if (y := g(a) | h(b)):\n    pass\n"):
+        hits = _hits(src)
+        is_true(len(hits) == 0, f"非类型性 walrus 不得报出: {src!r}（命中: {hits}）")
+
+
+def test_s1_walrus_bitwise_distractor_not_reported():
+    """干扰样本（S-1 验收 3）：IntEnum 位运算形似 walrus X|Y，类型性判据已挡，不报。"""
+    for src in ("if (flags := READ | WRITE):\n    pass\n",
+                "if (m := RW | EXEC | OTHER):\n    pass\n",
+                "if (x := 1 | 2):\n    pass\n",
+                "if (s := \"a\" | \"b\"):\n    pass\n"):
+        hits = _hits(src)
+        is_true(len(hits) == 0, f"位运算 walrus 干扰样本不得报出: {src!r}（命中: {hits}）")
+
+
+def test_s1_walrus_shares_typeish_judgement_with_assign():
+    """同判据纪律（S-1 实现要求 1）：同一表达式分别出现在 Assign 位与 walrus 位，
+    判定结果必须一致——两形态复用同一 _is_typeish，不得各写一套判据漂移。"""
+    for expr in ("int | None",
+                 "t.Optional[int] | None",
+                 "1 | 2",
+                 "UNKNOWN_NAME | None",
+                 "np.ndarray | None"):
+        src_assign = f"MyT = {expr}\n"
+        src_walrus = f"if (w := {expr}):\n    pass\n"
+        hits_a = _hits(src_assign)
+        hits_w = _hits(src_walrus)
+        is_true(bool(hits_a) == bool(hits_w),
+                f"同表达式两形态判定必须一致: {expr!r} "
+                f"Assign位={hits_a} walrus位={hits_w}")
 
 
 # ---------------------------------------------------------------------------

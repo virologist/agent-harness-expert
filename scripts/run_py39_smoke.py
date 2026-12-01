@@ -360,12 +360,21 @@ def _typing_aliases(tree: ast.AST) -> frozenset[str]:
 
 
 def _union_expression_hits(tree: ast.AST) -> list[str]:
-    """检测「赋值表达式」里的 X|Y（A-1 新增独立判定，与注解位置判定互补）。
+    """检测「立即求值表达式」里的 X|Y（A-1 判定，S-1 扩展 walrus 形态）。
 
-    背景（待办清单 A-1）：``MyT = int | None`` 这类模块级/函数级赋值表达式在
-    3.9 下模块导入求值时直接 TypeError，而 compileall 只查语法层照样放过——
-    旧判定 _uses_union_annotation 只遍历注解位置，恰好漏掉这一类。
-    覆盖：Assign.value 与 AnnAssign.value 内的 BinOp(BitOr)。
+    背景（待办清单 A-1 + 复验报告 S-1）：``MyT = int | None`` 这类模块级/函数级
+    赋值表达式、以及 ``if (w := int | None):`` 这类 walrus（NamedExpr）赋值
+    表达式，在 3.9 下模块导入求值时直接 TypeError，而 compileall 只查语法层
+    照样放过——旧判定 _uses_union_annotation 只遍历注解位置，恰好漏掉这两类。
+    族谱覆盖（S-1 裁决）：Assign.value / AnnAssign.value / NamedExpr.value
+    三种收集根，共用同一 _is_typeish 类型性判据（单一事实源，防两套判据漂移）。
+    遍历走 ast.walk 全树：NamedExpr 可嵌在 if/while/comprehension/任意表达式
+    上下文中，不是语句层节点；模块级/函数级/类体内的 walrus 由全树遍历统一覆盖。
+
+    边界声明（如实记录，不假装全覆盖）：调用实参位 ``h(int | None)``、返回值位
+    ``return int | None``、增强赋值 ``acc |= int | None`` 不在本判定族谱内——
+    3.9 求值同样会炸，但超出 A-1/S-1 裁决的收集边界，漏报已如实留痕（复验报告
+    §3.5），是否扩围由后续族谱全景证伪裁决，不在本函数擅自扩张。
 
     保守判据（防位运算误报，``x = 1 | 2`` 必须不报）：只认「所有操作数均为
     类型性节点」的 BitOr——None 常量 / 已知内建类型名 / typing 成员 / 其上的
@@ -378,16 +387,23 @@ def _union_expression_hits(tree: ast.AST) -> list[str]:
     typing_aliases = _typing_aliases(tree)
     for node in ast.walk(tree):
         value = None
+        label = ""
         if isinstance(node, ast.Assign):
             value = node.value
         elif isinstance(node, ast.AnnAssign) and node.value is not None:
             value = node.value
+        elif isinstance(node, ast.NamedExpr):
+            # walrus（:=）：3.8+ 节点，检测器在 3.9 下运行可直接引用；被检测源码
+            # 的求值行为与检测器无关——树已在内存，ast.walk 不做求值。
+            value = node.value
+            label = "walrus"
         if value is None:
             continue
         for sub in ast.walk(value):
             if isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.BitOr):
                 if all(_is_typeish(op, typing_aliases) for op in (sub.left, sub.right)):
-                    hits.append(f"第 {sub.lineno} 行赋值表达式使用了 X|Y")
+                    mark = f"（{label}形态）" if label else ""
+                    hits.append(f"第 {sub.lineno} 行赋值表达式{mark}使用了 X|Y")
     return hits
 
 
@@ -414,9 +430,10 @@ def check_static_closure(root: Path) -> list[str]:
         # PEP 604 联合注解（X | Y）在 3.9 需 future annotations 才能延迟求值
         if _uses_union_annotation(tree) and not has_future:
             notes.append(f"{rel}: 使用 X|Y 注解但缺 from __future__ import annotations")
-        # A-1 独立判定 + 独立文案：赋值表达式型 X|Y 在 3.9 导入求值时直接 TypeError，
-        # future import 对表达式无效（只延迟注解求值）——文案绝不提示加 future，
-        # 套错文案等于给错误修复指引（待办清单 A-1 明令）。指路 Optional/Union 或升 3.10。
+        # A-1 独立判定 + 独立文案：赋值/表达式型 X|Y（含 S-1 walrus 形态）在 3.9
+        # 导入求值时直接 TypeError，future import 对表达式无效（只延迟注解求值）
+        # ——文案绝不提示加 future，套错文案等于给错误修复指引（待办清单 A-1 明令）。
+        # 指路 Optional/Union 或升 3.10；hits 自带形态标注（如「walrus形态」）便于定位。
         for hit in _union_expression_hits(tree):
             notes.append(
                 f"{rel}: {hit}，3.9 无法求值；需改用 typing.Optional/Union "
