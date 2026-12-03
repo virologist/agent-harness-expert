@@ -1,6 +1,6 @@
 # Agent Harness 全流程研发专家团
 
-> **版本**：v1.8.3（pytest 134/134 / evals 16/16 / validate 0 errors）
+> **版本**：v1.8.3（pytest 152/152 / evals 16/16 / validate 0 errors）
 > **v1.8.2 变更**：修复 state_io 旧 schema 崩溃与并发写数据丢失；修 7 项可靠性缺陷（表头缺失 fail-closed、JSON 损坏告警、--force 断点保护、非原子写、LibreOffice 静默吞异常）；wiki 根防污染护栏接入团队模板；确定性路径选路替代 find|head；版本号与 9 成员/114 测试内容对齐；补修 promote() 写回保真度（表前空行不丢、末尾换行按原样保留）+ 4 条回归测试
 > **EVAL 口径**：最新结果 = `evals/results/1.8.2.json`（16/16 PASS、total_questions=43）；`evals/results/1.8.1.json` = **有效历史归档**（total_questions=43，本批入库）；`evals/results/v1.8.1.json`（及同形 `v1.8.0.json`）= **废弃口径**（total_questions=0，旧版误用 `v` 前缀跑 benchmark 落盘的遗留），**勿引用**
 > **v1.8.1 变更（历史）**：恢复包根 `settings.json`（官方校验 1 error → 0 error）+ wiki lint 空目录明确报错。`settings.json` 属**发布源资产**：随 CANON 一起打包以过官方校验，但运行时从不读取（见下方「发布源纪律」）——历史口径与「缺失不视为错误」并不矛盾
@@ -17,7 +17,7 @@ Team 型（多角色协作团队）
 
 ## 三道门禁
 
-- **pytest**：134/134 通过（v1.8.3 收尾修正轮 +15：A-1/A-2/A-3 回归测试；S-1 walrus 纳入 +5）
+- **pytest**：152/152 通过（v1.8.3 收尾修正轮 +15：A-1/A-2/A-3 回归测试；S-1 walrus 纳入 +5；SUG-1/SUG-2 求值位族谱扩围纳入 +18）
 - **evals benchmark**：16/16 PASS（7 fixtures + 6 generated + 3 real samples）
 - **validate_expert**：0 errors（v1.5.2 baseline 3 errors）
 

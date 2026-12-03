@@ -283,13 +283,23 @@ def run_suite(interpreter: str, root: Path, timeout: int = 180, version: str = "
 
 
 def _uses_union_annotation(tree: ast.AST) -> bool:
-    """检测 PEP 604 联合注解（X | Y）：只在「注解位置」内找 BitOr。
+    """检测 PEP 604 联合注解（X | Y）：只在「注解位置」内找 BitOr（注解道）。
 
     反例（本函数修复的根因，DEF-01）：直接遍历 ast.walk 找 ``ast.BinOp`` 再读
     ``getattr(n, "annotation")`` —— BinOp 节点没有 annotation 属性，getattr 恒取
     None，``isinstance(None, ast.AST)`` 恒为 False，判定恒假、告警永不触发。
     正解：先收集注解根节点（函数参数 / 变量注解 / 返回值注解），再在其子树里找
     ``BinOp(BitOr)``。这样带注解的正样本能被命中，不带注解的代码不会误报。
+
+    与表达式道（_union_expression_hits）的分工（PK-guard-005 双道分流）：
+      - **注解道**：裸注解在 3.9 缺 future 时求值炸；加 ``from __future__ import
+        annotations`` 可延迟求值 → **有效**修复 ⇒ 文案指 future。
+      - **表达式道**：X|Y 出现在会被立即求值的表达式位置，future **无效**
+        （future 只延迟注解求值）⇒ 文案指 typing.Optional/Union 或升 3.10。
+      两道修复指引相反，**互为禁令**：注解道文案不得出现 Optional/Union 指引，
+      表达式道文案不得出现「加 future」指引（future 只允许出现在否定语境）。
+    边界：注解位只收 arg.annotation / AnnAssign.annotation / 函数返回值注解；
+    参数**默认值**是表达式道（导入期即炸，future 无效），见 _EVAL_POSITIONS。
     """
     roots: list[ast.expr] = []
     for node in ast.walk(tree):
@@ -319,7 +329,7 @@ _TYPEISH_TYPING = frozenset({"Optional", "Union", "List", "Dict", "Set", "Tuple"
 
 
 def _is_typeish(node: ast.expr, typing_aliases: frozenset[str] = frozenset()) -> bool:
-    """判定节点是否「类型性」：X|Y 表达式判据的核心保守谓词。
+    """判定节点是否「类型性」：X|Y 表达式判据的**第一道闸**（不得绕过）。
 
     类型性 = None 常量、已知内建类型名、typing 成员、或「类型性值上的成员访问 /
     下标订阅」。Attribute 链两种入口：① 根名是 typing 的模块别名（``import
@@ -327,6 +337,11 @@ def _is_typeish(node: ast.expr, typing_aliases: frozenset[str] = frozenset()) ->
     Import 节点静态收集）；② 属性名本身是已知 typing 成员（``xxx.Optional``）。
     纯数字/字符串常量、白名单外的裸 Name（含 ``np.ndarray`` 这类未知根）都不算
     类型性——``x = 1 | 2`` 由此判负；不确定一律不报（宁漏勿假阳）。
+
+    本函数是**唯一**的类型性判据事实源：表达式道的所有求值位置（赋值/默认参数/
+    装饰器/实参/下标/比较/f-string…）共用它，任何位置都不另写一套（防两套判据
+    漂移，PK-guard-003 族谱证伪的教训）。它**只判操作数是否类型性**，不判该
+    位置是否会被求值——位置由 _expr_children / _stmt_exprs 的求值位白名单负责。
     """
     if isinstance(node, ast.Constant):
         return node.value is None
@@ -359,51 +374,356 @@ def _typing_aliases(tree: ast.AST) -> frozenset[str]:
     return frozenset(aliases)
 
 
+# ---------------------------------------------------------------------------
+# SUG-1 / SUG-2 族谱扩围：求值位白名单（位置闸）+ 位置标签
+# ---------------------------------------------------------------------------
+# 位置标签表：key = 位置标识，value = 命中文案里的中文位置名。
+# 标签取**最内层**求值位置（内层优先）：`x = f(int | None)` 报「调用实参」，
+# 因为真正承载 X|Y 的是实参位；`def f(x=int | None)` 报「默认参数」。
+# 全部以中文开头 ⇒ 拼接成「第 N 行XXX使用了 X|Y」时无需中英混排空格处理。
+_EVAL_LBL = {
+    "assign": "赋值表达式",
+    "annassign": "带注解赋值表达式",
+    "augassign": "增强赋值表达式",
+    # walrus 文案与 S-1 归档（复验报告 §5 记录的 note 原文）保持字节一致
+    "walrus": "赋值表达式（walrus形态）",
+    "expr_stmt": "表达式语句",
+    "return": "返回值表达式",
+    "if_test": "条件表达式",
+    "comp_if": "条件表达式",
+    "for_iter": "迭代表达式",
+    "with_ctx": "上下文表达式",
+    "assert_test": "断言表达式",
+    "raise_exc": "异常表达式",
+    "class_base": "基类表达式",
+    "class_kw": "类定义关键字实参",
+    "default": "默认参数",
+    "kwdefault": "关键字专用默认参数",
+    "lambda_default": "匿名函数默认参数",
+    "lambda_kwdefault": "匿名函数关键字专用默认参数",
+    "decorator": "装饰器实参",
+    "call_func": "调用目标表达式",
+    "call_arg": "调用实参",
+    "call_kw": "关键字实参",
+    "container": "容器字面量元素表达式",
+    "dict_key": "字典字面量键表达式",
+    "dict_value": "字典字面量值表达式",
+    "subscript": "下标表达式",
+    "slice": "切片表达式",
+    "compare": "比较表达式",
+    "fstring": "格式化字符串插值表达式",
+    "generic": "求值表达式",
+}
+
+# 位置特化表：父位置 → 其内嵌「调用实参/关键字实参」的专用标签。
+# 装饰器位与类定义关键字实参位在语义上也是「调用」，但族谱全景表按
+# 「装饰器实参」「类定义关键字实参」这两个名字点名 → 特化保留定位价值。
+_CALL_ARG_SPECIALIZE = {
+    "decorator": "decorator",
+    "class_kw": "class_kw",
+}
+
+
+def _sub_positions(expr: ast.expr, parent_label: str = "") -> list[tuple[ast.expr | None, str | None]]:
+    """列出表达式节点下「会被求值的子表达式」及其位置标签。
+
+    返回 (子表达式, 标签) 列表；标签为 None 表示**原地求值**（沿用父标签），
+    非 None 表示**独立求值位**（用自己的标签）。这是「位置闸」的唯一事实源：
+    只有本函数列出的子表达式才进入收集，其余子树一律不扫。
+
+    parent_label 是**当前所在位置**（用于装饰器位/类关键字实参位的特化：
+    ``@deco(int | None)`` 的实参应报「装饰器实参」而非泛化的「调用实参」）。
+
+    刻意排除（延迟求值位 / 非本守卫管辖，见 _union_expression_hits 边界声明）：
+      - ast.Lambda 的**体**：lambda 体只在调用时求值（3.9 导入期不炸）。
+        但 lambda 的**默认值**在定义时求值 → 仍收（"匿名函数默认参数"）。
+      - ast.Await 的**操作数**：协程体延迟到 await 时才求值（3.9 导入期不炸）。
+      - ast.Yield / ast.YieldFrom 的**值**：生成器产出时才求值（3.9 导入期不炸，
+        迭代即炸 → 潜伏型，族谱全景表 E 类；本守卫使命是「导入期即炸」）。
+    刻意排除（注解道管辖）：ast.arg.annotation / AnnAssign.annotation /
+    函数返回值注解 —— 修复指引与表达式位相反，不可混用（PK-guard-005）。
+    """
+    if isinstance(expr, ast.BinOp):
+        return [(expr.left, None), (expr.right, None)]
+    if isinstance(expr, ast.BoolOp):
+        return [(v, None) for v in expr.values]
+    if isinstance(expr, ast.UnaryOp):
+        return [(expr.operand, None)]
+    if isinstance(expr, ast.Attribute):
+        return [(expr.value, None)]
+    if isinstance(expr, ast.Starred):
+        return [(expr.value, None)]
+    if isinstance(expr, ast.Subscript):
+        # slice 可能是下标表达式（d[int|None]）或 ast.Slice（s[int|None:2]）
+        return [(expr.value, None), (expr.slice, "subscript")]
+    if isinstance(expr, ast.Slice):
+        return [(expr.lower, "slice"), (expr.upper, "slice"), (expr.step, "slice")]
+    if isinstance(expr, ast.Call):
+        # 装饰器位 / 类关键字实参位的实参沿用专用标签（定位价值更高）
+        arg_label = _CALL_ARG_SPECIALIZE.get(parent_label, "call_arg")
+        kw_label = _CALL_ARG_SPECIALIZE.get(parent_label, "call_kw")
+        return ([(expr.func, "call_func")]
+                + [(a, arg_label) for a in expr.args]
+                + [(kw.value, kw_label) for kw in expr.keywords])
+    if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+        return [(e, "container") for e in expr.elts]
+    if isinstance(expr, ast.Dict):
+        # keys 里可能有 None（** 展开），跳过
+        return ([(k, "dict_key") for k in expr.keys if k is not None]
+                + [(v, "dict_value") for v in expr.values])
+    if isinstance(expr, ast.Compare):
+        # 比较式两侧都在比较语境里求值 → 同标 compare，避免左右标签不一致
+        return [(expr.left, "compare")] + [(c, "compare") for c in expr.comparators]
+    if isinstance(expr, ast.IfExp):
+        return [(expr.test, "if_test"), (expr.body, None), (expr.orelse, None)]
+    if isinstance(expr, ast.NamedExpr):
+        # walrus（:=）：值在**该语句求值时**立即求值（3.9 导入期炸）
+        return [(expr.value, "walrus")]
+    if isinstance(expr, ast.FormattedValue):
+        return [(expr.value, "fstring")]
+    if isinstance(expr, ast.JoinedStr):
+        return [(v, "fstring") for v in expr.values]
+    if isinstance(expr, ast.Lambda):
+        # 只收默认值；体不收（延迟求值）
+        return ([(d, "lambda_default") for d in expr.args.defaults]
+                + [(d, "lambda_kwdefault") for d in expr.args.kw_defaults if d is not None])
+    if isinstance(expr, (ast.Await, ast.Yield, ast.YieldFrom)):
+        # 延迟求值位：3.9 导入期不炸 → 不收（族谱全景表 E 类「不报合理」）
+        return []
+    if isinstance(expr, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+        return ([(expr.elt, "container")]
+                + [(g.iter, "for_iter") for g in expr.generators]
+                + [(c, "comp_if") for g in expr.generators for c in g.ifs])
+    if isinstance(expr, ast.DictComp):
+        return ([(expr.key, "dict_key"), (expr.value, "dict_value")]
+                + [(g.iter, "for_iter") for g in expr.generators]
+                + [(c, "comp_if") for g in expr.generators for c in g.ifs])
+    return []
+
+
+def _scan_expr(expr: ast.expr | None, label: str, out: list) -> None:
+    """在「求值位」内扫描 BitOr 节点（位置闸的第二半：只认白名单位置）。
+
+    label 是当前位置标签；向「原地求值」子表达式下降时沿用它，向「独立求值位」
+    下降时换成子位置标签（内层优先 ⇒ 命中文案落在最内层位置）。
+    每个节点最多访问一次 ⇒ 同一处 X|Y 只报一条。
+    """
+    if expr is None:
+        return
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.BitOr):
+        out.append((expr, label))
+    for child, child_label in _sub_positions(expr, label):
+        _scan_expr(child, label if child_label is None else child_label, out)
+def _scan_target(target: ast.expr, out: list) -> None:
+    """扫描赋值/删除目标位：只有下标目标会被求值（``d[int|None] = 1``）。"""
+    if isinstance(target, ast.Subscript):
+        _scan_expr(target.value, "generic", out)
+        _scan_expr(target.slice, "subscript", out)
+
+
+def _scan_body(stmts: list[ast.stmt], out: list) -> None:
+    """扫描一条语句序列（模块体 / 函数体 / 类体 / 复合语句体）。"""
+    for stmt in stmts:
+        _scan_stmt(stmt, out)
+
+
+def _scan_stmt(stmt: ast.stmt, out: list) -> None:
+    """扫描一条语句的求值位（语句层白名单）。
+
+    纪律：每个语句节点只被访问一次——处理完本语句的专属求值位后，
+    其余子节点走 _scan_children 递归，**不重复**扫已处理过的字段
+    （否则同一处 X|Y 会被报两次）。
+    """
+    if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        # 默认值在 def 行求值 → 导入期即炸（SUG-2 首证，危害同级于赋值位）。
+        # 注：默认值不在 ast.arg 上（3.9 的 ast.arg 无 default 属性），而在
+        # args.defaults / args.kw_defaults 上——写 getattr(arg,"default") 会恒为
+        # None，整条默认参数位静默失效（PK-schema-005 同款恒假守卫陷阱）。
+        for d in stmt.args.defaults:
+            _scan_expr(d, "default", out)
+        for d in stmt.args.kw_defaults:
+            if d is not None:
+                _scan_expr(d, "kwdefault", out)
+        for dec in stmt.decorator_list:
+            _scan_expr(dec, "decorator", out)
+        _scan_body(stmt.body, out)
+        return
+    if isinstance(stmt, ast.ClassDef):
+        for b in stmt.bases:
+            _scan_expr(b, "class_base", out)
+        for kw in stmt.keywords:
+            _scan_expr(kw.value, "class_kw", out)
+        for dec in stmt.decorator_list:
+            _scan_expr(dec, "decorator", out)
+        _scan_body(stmt.body, out)
+        return
+    if isinstance(stmt, ast.Expr):
+        _scan_expr(stmt.value, "expr_stmt", out)
+        return
+    if isinstance(stmt, ast.Assign):
+        for t in stmt.targets:
+            _scan_target(t, out)
+        _scan_expr(stmt.value, "assign", out)
+        return
+    if isinstance(stmt, ast.AnnAssign):
+        # 注解（stmt.annotation）归注解道，本函数不碰（修复指引相反）
+        _scan_target(stmt.target, out)
+        if stmt.value is not None:
+            _scan_expr(stmt.value, "annassign", out)
+        return
+    if isinstance(stmt, ast.AugAssign):
+        _scan_target(stmt.target, out)
+        _scan_expr(stmt.value, "augassign", out)
+        return
+    if isinstance(stmt, ast.Return):
+        _scan_expr(stmt.value, "return", out)
+        return
+    if isinstance(stmt, ast.Delete):
+        for t in stmt.targets:
+            _scan_target(t, out)
+        return
+    if isinstance(stmt, ast.If):
+        _scan_expr(stmt.test, "if_test", out)
+        _scan_body(stmt.body, out)
+        _scan_body(stmt.orelse, out)
+        return
+    if isinstance(stmt, ast.While):
+        _scan_expr(stmt.test, "if_test", out)
+        _scan_body(stmt.body, out)
+        _scan_body(stmt.orelse, out)
+        return
+    if isinstance(stmt, ast.For):
+        _scan_expr(stmt.iter, "for_iter", out)
+        _scan_target(stmt.target, out)
+        _scan_body(stmt.body, out)
+        _scan_body(stmt.orelse, out)
+        return
+    if isinstance(stmt, ast.AsyncFor):
+        _scan_expr(stmt.iter, "for_iter", out)
+        _scan_target(stmt.target, out)
+        _scan_body(stmt.body, out)
+        return
+    if isinstance(stmt, (ast.With, ast.AsyncWith)):
+        for item in stmt.items:
+            _scan_expr(item.context_expr, "with_ctx", out)
+        _scan_body(stmt.body, out)
+        return
+    if isinstance(stmt, ast.Assert):
+        _scan_expr(stmt.test, "assert_test", out)
+        _scan_expr(stmt.msg, "assert_test", out)
+        return
+    if isinstance(stmt, ast.Raise):
+        _scan_expr(stmt.exc, "raise_exc", out)
+        _scan_expr(stmt.cause, "raise_exc", out)
+        return
+    if isinstance(stmt, ast.Try):
+        _scan_body(stmt.body, out)
+        for h in stmt.handlers:
+            if h.type is not None:
+                _scan_expr(h.type, "raise_exc", out)
+            _scan_body(h.body, out)
+        _scan_body(stmt.orelse, out)
+        _scan_body(stmt.finalbody, out)
+        return
+    # 其余语句（Break/Continue/Pass/Global/Import/Match 等）走通用兜底
+    _scan_children(stmt, out)
+
+
+def _scan_children(node: ast.AST, out: list) -> None:
+    """通用兜底：按子节点类型递归（语句→语句位；表达式→求值位）。
+
+    兜底的排除纪律：ast.arg / ast.arguments 的注解与默认值已在定义位处理，
+    此处不重复进入，否则注解道与表达式道会双报同一处 X|Y。
+    """
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.stmt):
+            _scan_stmt(child, out)
+        elif isinstance(child, ast.expr):
+            _scan_expr(child, "generic", out)
+        elif isinstance(child, (ast.arg, ast.arguments)):
+            continue  # 注解归注解道；默认值已在定义位处理
+        elif isinstance(child, ast.withitem):
+            _scan_expr(child.context_expr, "with_ctx", out)
+        elif isinstance(child, ast.comprehension):
+            _scan_expr(child.iter, "for_iter", out)
+            for cond in child.ifs:
+                _scan_expr(cond, "comp_if", out)
+        elif isinstance(child, ast.excepthandler):
+            if child.type is not None:
+                _scan_expr(child.type, "raise_exc", out)
+            _scan_body(child.body, out)
+
+
+def _collect_union_sites(tree: ast.AST) -> list[tuple[ast.BinOp, str]]:
+    """收集「可求值上下文」里的 BitOr 节点（位置闸；类型性闸在调用方）。
+
+    这是「求值位白名单」的入口：只有被 _scan_stmt / _scan_expr 显式列为求值位
+    的子树才被扫描——**不是**全树找 BinOp(BitOr)。全树扫描会把
+    ``flags = READ | WRITE``、``x = a | b`` 这类合法位运算全部误报。
+    """
+    out: list[tuple[ast.BinOp, str]] = []
+    body = getattr(tree, "body", None)
+    if isinstance(tree, (ast.Module, ast.Interactive)):
+        for stmt in body:
+            _scan_stmt(stmt, out)
+    elif isinstance(tree, ast.stmt):
+        _scan_stmt(tree, out)
+    else:
+        _scan_expr(tree, "generic", out)
+    return out
+
+
 def _union_expression_hits(tree: ast.AST) -> list[str]:
-    """检测「立即求值表达式」里的 X|Y（A-1 判定，S-1 扩展 walrus 形态）。
+    """检测「立即求值表达式」里的 X|Y（表达式道；A-1 判定 + S-1 walrus + SUG 扩围）。
 
-    背景（待办清单 A-1 + 复验报告 S-1）：``MyT = int | None`` 这类模块级/函数级
-    赋值表达式、以及 ``if (w := int | None):`` 这类 walrus（NamedExpr）赋值
-    表达式，在 3.9 下模块导入求值时直接 TypeError，而 compileall 只查语法层
-    照样放过——旧判定 _uses_union_annotation 只遍历注解位置，恰好漏掉这两类。
-    族谱覆盖（S-1 裁决）：Assign.value / AnnAssign.value / NamedExpr.value
-    三种收集根，共用同一 _is_typeish 类型性判据（单一事实源，防两套判据漂移）。
-    遍历走 ast.walk 全树：NamedExpr 可嵌在 if/while/comprehension/任意表达式
-    上下文中，不是语句层节点；模块级/函数级/类体内的 walrus 由全树遍历统一覆盖。
+    背景（待办清单 A-1 + 复验报告 S-1 + SUG-1/SUG-2 族谱扩围）：
+    ``MyT = int | None``、``if (w := int | None):``、``def f(x=int | None):``、
+    ``@deco(int | None)`` 这类 X|Y 表达式，在 3.9 下模块导入求值时直接 TypeError，
+    而 compileall 只查语法层照样放过。旧判定 _uses_union_annotation 只遍历注解
+    位置，漏掉全部表达式位；S-1 补了 walrus，但仍只覆盖「赋值语句的 value」。
 
-    边界声明（如实记录，不假装全覆盖）：调用实参位 ``h(int | None)``、返回值位
-    ``return int | None``、增强赋值 ``acc |= int | None`` 不在本判定族谱内——
-    3.9 求值同样会炸，但超出 A-1/S-1 裁决的收集边界，漏报已如实留痕（复验报告
-    §3.5），是否扩围由后续族谱全景证伪裁决，不在本函数擅自扩张。
+    设计要点（**求值位白名单**，不是「全树找 BinOp(BitOr)」）：
+      ① 位置闸（第一道）：收集范围 = 「会被求值的表达式位置」，由
+         _collect_union_sites → _scan_stmt / _scan_expr 逐节点分派决定
+         （语句位 / 定义位 / 调用位 / 容器位 / 下标位 / 比较位 / f-string 位 …）。
+         若改成全树扫描，``flags = READ | WRITE``、``x = a | b`` 这类合法位运算
+         会大量误报——白名单是第一道**位置**闸。
+      ② 类型性闸（第二道）：只认「两个操作数均为类型性节点」的 BitOr
+         （None 常量 / 已知内建类型名 / typing 成员 / 其上的 Attribute/Subscript）。
+         任何不确定（未知名字、未知节点形态）一律不报，宁漏勿假阳。
+      ③ 两道闸缺一不可：位置闸挡住「合法位运算落在危险位」，类型性闸挡住
+         「危险位上的普通位运算」。
 
-    保守判据（防位运算误报，``x = 1 | 2`` 必须不报）：只认「所有操作数均为
-    类型性节点」的 BitOr——None 常量 / 已知内建类型名 / typing 成员 / 其上的
-    Attribute / Subscript。任何不确定（未知名字、未知节点形态）一律不报，
-    宁漏勿假阳。**注意**：本判定不看未来态——表达式在 3.9 是立即求值的，
+    覆盖的求值位置（族谱全景表 §6 的 A/C/D 类判定源，标签见 _EVAL_LBL）：
+      赋值 / 带注解赋值 / 增强赋值 / walrus / 表达式语句 / 返回值 / 条件表达式 /
+      迭代表达式 / 上下文表达式 / 断言与异常表达式 / 默认参数 / 关键字专用默认参数 /
+      装饰器实参 / 类基类与类关键字实参 / 调用实参 / 关键字实参 / 容器字面量元素 /
+      字典字面量键值 / 下标 / 切片 / 比较 / f-string 插值 / lambda 默认参数。
+
+    边界声明（如实记录，不假装全覆盖）：
+      - **不覆盖 await 操作数、lambda 体、yield 表达式**：3.9.23 实测导入期
+        **不炸**（协程体、lambda 体、生成器产出都延迟到调用/await/迭代时才求值），
+        属「潜伏缺陷 + 调用图分析」范畴，超出本守卫「导入期求值即炸」的使命；
+        报它们是误报（族谱全景表 E 类判定「不报合理」）。lambda / 函数的
+        **默认值**仍覆盖（定义期即求值 → 导入期炸）。
+      - **不覆盖注解位**：注解由 _uses_union_annotation（注解道）管辖，两道修复
+        指引相反不可混用（PK-guard-005 双道分流）。
+      - **不覆盖 from typing import X as Y 的别名形态**：_is_typeish 的名字集合
+        只收本名与 typing 模块别名，别名导入（如 ``Opt[int] | None``）判负 →
+        漏报（已知边界，如实留痕；属别名解析域，不在本判定范围）。
+      - 同一处 X|Y 只报一次：取**最内层**求值位置标签（内层优先），不重复报。
+    **注意**：本判定不看未来态——表达式在 3.9 是立即求值的，
     ``from __future__ import annotations`` 对它无效，因此调用方文案绝不提示
-    加 future import（见 check_static_closure 内 union_expr 文案）。
+    加 future import（见 check_static_closure 内表达式道文案）。
     """
     hits: list[str] = []
     typing_aliases = _typing_aliases(tree)
-    for node in ast.walk(tree):
-        value = None
-        label = ""
-        if isinstance(node, ast.Assign):
-            value = node.value
-        elif isinstance(node, ast.AnnAssign) and node.value is not None:
-            value = node.value
-        elif isinstance(node, ast.NamedExpr):
-            # walrus（:=）：3.8+ 节点，检测器在 3.9 下运行可直接引用；被检测源码
-            # 的求值行为与检测器无关——树已在内存，ast.walk 不做求值。
-            value = node.value
-            label = "walrus"
-        if value is None:
-            continue
-        for sub in ast.walk(value):
-            if isinstance(sub, ast.BinOp) and isinstance(sub.op, ast.BitOr):
-                if all(_is_typeish(op, typing_aliases) for op in (sub.left, sub.right)):
-                    mark = f"（{label}形态）" if label else ""
-                    hits.append(f"第 {sub.lineno} 行赋值表达式{mark}使用了 X|Y")
+    for sub, label_key in _collect_union_sites(tree):
+        if isinstance(sub.op, ast.BitOr) and all(
+            _is_typeish(op, typing_aliases) for op in (sub.left, sub.right)
+        ):
+            label = _EVAL_LBL.get(label_key, label_key)
+            hits.append(f"第 {sub.lineno} 行{label}使用了 X|Y")
     return hits
 
 
@@ -427,13 +747,18 @@ def check_static_closure(root: Path) -> list[str]:
             and any(a.name == "annotations" for a in n.names)
             for n in ast.walk(tree)
         )
-        # PEP 604 联合注解（X | Y）在 3.9 需 future annotations 才能延迟求值
+        # ── 注解道（_uses_union_annotation）────────────────────────────────
+        # PEP 604 联合注解（X | Y）在 3.9 需 future annotations 才能延迟求值。
+        # 文案指 future —— 对裸注解**有效**修复（3.9.23 实测：加 future 后不炸）。
         if _uses_union_annotation(tree) and not has_future:
             notes.append(f"{rel}: 使用 X|Y 注解但缺 from __future__ import annotations")
-        # A-1 独立判定 + 独立文案：赋值/表达式型 X|Y（含 S-1 walrus 形态）在 3.9
-        # 导入求值时直接 TypeError，future import 对表达式无效（只延迟注解求值）
-        # ——文案绝不提示加 future，套错文案等于给错误修复指引（待办清单 A-1 明令）。
-        # 指路 Optional/Union 或升 3.10；hits 自带形态标注（如「walrus形态」）便于定位。
+        # ── 表达式道（_union_expression_hits）──────────────────────────────
+        # 赋值/walrus/默认参数/装饰器/实参/下标/比较/f-string 等**会被求值**的
+        # 表达式位上的 X|Y，在 3.9 导入求值时直接 TypeError；future import 对
+        # 表达式**无效**（future 只延迟注解求值）——文案绝不提示加 future，
+        # 套错文案等于给错误修复指引（PK-guard-005 双道分流：两道指引相反）。
+        # 指路 Optional/Union 或升 3.10；hits 自带位置标签（如「默认参数」）
+        # 便于定位到具体求值位。
         for hit in _union_expression_hits(tree):
             notes.append(
                 f"{rel}: {hit}，3.9 无法求值；需改用 typing.Optional/Union "

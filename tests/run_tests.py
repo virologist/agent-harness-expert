@@ -26,6 +26,7 @@ MODULES = [
     "test_state_io",
     "test_promoted_checker",
     "test_py39_smoke_gates",
+    "test_union_eval_positions",
     "test_sync_check_a3",
 ]
 
