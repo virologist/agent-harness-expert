@@ -75,6 +75,7 @@ _POSITIVE_SITES = [
     ("切片位", "s[int | None:2]\n", "切片表达式"),
     ("比较位", "x = (int | None) == (int | None)\n", "比较表达式"),
     ("格式化字符串插值位", 'msg = f"{int | None}"\n', "格式化字符串插值表达式"),
+    ("格式化字符串格式说明位", 'v = 1\nmsg = f"{v:{int | None}}"\n', "格式化字符串插值表达式"),
     ("条件表达式位", "x = 1 if int | None else 2\n", "条件表达式"),
     ("迭代表达式位", "for x in (int | None):\n    pass\n", "迭代表达式"),
     ("上下文表达式位", "with (int | None) as x:\n    pass\n", "上下文表达式"),
@@ -128,6 +129,65 @@ def test_sug_nested_call_argument_takes_inner_label():
     hits = _hits("f(g(int | None))\n")
     is_true(len(hits) == 1, f"嵌套调用应命中 1 条，实际 {hits}")
     contains(hits[0], "调用实参", "内层实参位标签应优先")
+
+
+def test_sug_fstring_format_spec_is_covered():
+    """f-string 的 format_spec 位（``f"{v:{int | None}}"``）也须覆盖。
+
+    3.9.23 实测 format_spec 位**导入期即炸**（TypeError），但它不在
+    FormattedValue.value 上——只收 value 会漏报此位。本条是独立猎捕
+    （不复用实现者用例集）发现的族谱外新增位。
+    """
+    hits = _hits("v = 1\nx = f\"{v:{int | None}}\"\n")
+    is_true(len(hits) == 1, f"f-string format_spec 位须命中 1 条，实际 {hits}")
+    contains(hits[0], "格式化字符串", "命中标签须为格式化字符串插值位")
+
+
+# ---------------------------------------------------------------------------
+# 一之二、潜伏级位（导入期不炸、运行期炸）：报出属「偏保守安全」，不算误报
+# ---------------------------------------------------------------------------
+# 判据依据（S-1 族谱全景表 G02 行）：函数体赋值位「导入不炸（调用时才炸）」
+# 判定为「覆盖合理（潜伏级，报出偏保守安全）」。同理，下列位导入期不炸但
+# 运行时必炸 → 报出正确，不属误报。
+_LATENT_SITES = [
+    ("函数体赋值位", "def f():\n    MyT = int | None\n"),
+    ("嵌套函数默认值", "def outer():\n    def inner(x=int | None):\n        pass\n"),
+    ("except 异常类型位", "try:\n    pass\nexcept (int | None):\n    pass\n"),
+    ("assert 消息位", "assert True, int | None\n"),
+    ("return 位", "def f():\n    return int | None\n"),
+    ("生成器表达式位", "x = (int | None for _ in range(3))\n"),
+]
+
+
+def test_sug_latent_sites_reported_as_conservative_alarm():
+    """潜伏级位：3.9 导入期不炸但运行期炸 → 报出属保守安全，非误报。
+
+    依据族谱全景表 G02：函数体赋值位「导入不炸、调用时才炸」判定为
+    「覆盖合理（潜伏级，报出偏保守安全）」——本条把该判定扩展到其余
+    潜伏位，避免后人把它们误当误报而「弱化」实现。
+    """
+    for site, src in _LATENT_SITES:
+        hits = _hits(src)
+        is_true(len(hits) > 0, f"{site} 潜伏位应报出（保守安全）: {src!r}（实际: {hits}）")
+
+
+def test_sug_latent_vs_delayed_distinction():
+    """区分「潜伏位（报）」与「延迟位（不报）」：判据是**守卫的求值范围**。
+
+    潜伏位 = X|Y 表达式本身在 3.9 必炸，只是求值时机延后到调用/运行期
+    → 报出（保守安全）；
+    延迟位 = await 操作数 / lambda 体 / yield 值——这些位在 3.9 属于
+    **语法上完全合法**的延迟求值构造（导入期连求值都不发生），
+    且属「调用图分析」范畴 → 不报（族谱全景表 E 类）。
+    """
+    # 潜伏位：报
+    is_true(len(_hits("def f():\n    return int | None\n")) == 1,
+            "return 位属潜伏位，须报出")
+    # 延迟位：不报
+    is_true(len(_hits("async def f():\n    await (int | None)\n")) == 0,
+            "await 操作数属延迟位，须不报")
+    is_true(len(_hits("f = lambda: (int | None)\n")) == 0,
+            "lambda 体属延迟位，须不报")
 
 
 # ---------------------------------------------------------------------------
@@ -243,6 +303,25 @@ def test_sug_typing_alias_form_detected_at_all_sites():
     ):
         hits = _hits(src)
         is_true(len(hits) == 1, f"{site} 位 typing 别名形态须命中 1 条，实际 {hits}")
+
+
+def test_sug_true_positive_classification():
+    """真阳性分类：类型性成立 ⇒ 报出，这些形态在 3.9 **真的炸**（非误报）。
+
+    本组是独立猎捕的产物——初看像「位运算干扰样本」（int|int、typing.List|None、
+    None|None 等），但其操作数确为类型性，且 uv 3.9.23 实测全部 TypeError ⇒
+    报出是**真缺陷检测**。把它们当干扰样本会诱导后人「弱化」类型性闸。
+    """
+    for src in ("x = int | int\n",
+                "x = int | str\n",
+                "import typing\nx = typing.List | None\n",
+                "import typing\nx = typing.List | typing.Dict\n",
+                "import typing\nx = typing.Optional | typing.Any\n",
+                "import typing\nx = typing.List[int] | None\n",
+                "x = None | None\n",
+                "x = None | int\n"):
+        hits = _hits(src)
+        is_true(len(hits) > 0, f"类型性成立的 X|Y 须报出（3.9 真炸）: {src!r}")
 
 
 # ---------------------------------------------------------------------------

@@ -480,7 +480,11 @@ def _sub_positions(expr: ast.expr, parent_label: str = "") -> list[tuple[ast.exp
         # walrus（:=）：值在**该语句求值时**立即求值（3.9 导入期炸）
         return [(expr.value, "walrus")]
     if isinstance(expr, ast.FormattedValue):
-        return [(expr.value, "fstring")]
+        # f-string 插值：value（被格式化的值）与 format_spec（嵌套格式说明，
+        # 如 f"{v:{int|None}}"）**两者都会在导入期求值** —— 3.9.23 实测
+        # format_spec 位同样 TypeError（族谱全景表未单列此位，属族谱外新增，
+        # 由本轮独立猎捕发现）。两处都收，避免 format_spec 位漏报。
+        return [(expr.value, "fstring"), (expr.format_spec, "fstring")]
     if isinstance(expr, ast.JoinedStr):
         return [(v, "fstring") for v in expr.values]
     if isinstance(expr, ast.Lambda):
