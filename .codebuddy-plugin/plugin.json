@@ -1,6 +1,6 @@
 {
   "name": "agent-harness-expert",
-  "version": "1.8.3",
+  "version": "1.8.4",
   "description": "An engineering team of nine specialists that turns ideas into deployable agents through a staged R&D pipeline, with runtime reliability guards, release engineering, consistency audit, acceptance review and a self-evolving knowledge base.",
   "author": {
     "name": "hanli",
