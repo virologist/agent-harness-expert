@@ -115,25 +115,19 @@ jobs:
           python3 evals/run_benchmark.py --version "$VER"
           test -f "evals/results/$VER.json"
           python3 -c "import json,sys;d=json.load(open('evals/results/$VER.json'));sys.exit(0 if d['total_questions']==43 and d['all_pass'] else 1)"
-          # v*.json 落盘守卫：只拦“新增”废弃口径产物，不误伤历史归档。
-          # v1.8.0.json / v1.8.1.json 是 git 已跟踪的历史口径文件，按 README 第 5 行
-          # 明示“废弃口径、勿引用”但保留供跨版本对比——故这两个具体文件名放行。
+          # v*.json 落盘守卫：禁止任何 vX.Y.Z.json 废弃口径产物。
+          # 2026-12-04 清理了最后两个历史归档 v1.8.0.json / v1.8.1.json，
+          # 具名白名单已无合法成员，守卫收敛为「语义版本形态一律红」。
           # 注意：glob v*.json 会命中 validate_expert.json（以 v 开头），必须先过
-          # 语义版本形态门（vX.Y.Z.json）再套具名白名单，否则 validate_expert.json
+          # 语义版本形态门（vX.Y.Z.json）再判红，否则 validate_expert.json
           # 会被误判为废弃产物导致 4 个矩阵 job 恒红（R1 BLK-01）。
-          # 排除名单写死为具体文件名（非 v*.json 通配），防新增 v1.8.3.json 被放过；
-          # 其它语义版本形态 v*.json（如误用 v 前缀的 v1.8.2.json）仍报红。
-          # 设计 §10.1/§16.2 字面“禁止一切 v*.json”与仓库现状矛盾，按管家裁定勘误。
+          # 有效历史归档已统一移入 evals/results/archive/，不受本守卫约束。
           for f in evals/results/v*.json; do
             [ -e "$f" ] || continue
             b="$(basename "$f")"
             case "$b" in
-              v[0-9]*.[0-9]*.[0-9]*.json) ;;   # 语义版本形态，进入白名单判定
+              v[0-9]*.[0-9]*.[0-9]*.json) echo "FORBIDDEN deprecated v*.json: $b" >&2; exit 1 ;;
               *) continue ;;                     # validate_expert.json 等非版本产物，跳过
-            esac
-            case "$b" in
-              v1.8.0.json|v1.8.1.json) ;;        # git 跟踪的历史归档，按 README 第 5 行保留
-              *) echo "FORBIDDEN new deprecated v*.json: $b" >&2; exit 1 ;;
             esac
           done
 

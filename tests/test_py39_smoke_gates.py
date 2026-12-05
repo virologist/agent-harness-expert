@@ -1,6 +1,6 @@
 """run_py39_smoke.py A-1/A-2/S-1 修正的回归测试（PK-guard-002 正样本探针纪律）。
 
-背景（待办清单 v1.8.3 收尾 A-1/A-2，复验报告-R2 建议 S-1/S-2，S-1 已立项裁决）：
+背景（待办清单 v1.8.3 收尾 A-1/A-2，04-test/archive/复验报告-R2 建议 S-1/S-2，S-1 已立项裁决）：
   A-1 旧判定 _uses_union_annotation 只遍历注解位置，``MyT = int | None`` 这类
       赋值表达式漏检（3.9 导入求值 TypeError，compileall 也放过）；
   A-2 旧身份门词边界 ``\\b3.9.23\\b`` 放行 3.9.23.1 / 3.9.23-dev / 3.9.23+local；

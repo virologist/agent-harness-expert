@@ -208,7 +208,7 @@ def resolve_interpreter(prefer: str = _PREFER, uv_bin: str = _DEFAULT_UV) -> Int
     # 3.9.6（/usr/bin/python3 或 uv 缓存）缺 pytest、注解依赖 future import，
     # 绝非门禁解释器（D-02/D-11）。判据绑定独立常量 _REQUIRED_VERSION 而非
     # _PREFER：否则下调 install 目标即等于下调判据，门禁随目标漂移。
-    # A-2（复验报告-R2 建议 S-2）：改「先提取再等值比较」——词边界 \b 会放行
+    # A-2（04-test/archive/复验报告-R2 建议 S-2）：改「先提取再等值比较」——词边界 \b 会放行
     # "3.9.23.1"/"3.9.23-dev"/"3.9.23+local"（\b 在 . - + 等非单词字符前成立）；
     # 等值比较只认"就是 3.9.23"，任何后缀一律拒绝（实测见 tests 回归用例）。
     # 解析出的版本不等于 3.9.23 → 直接判不可信（rc=2），绝不产出 uv-managed 绿。
