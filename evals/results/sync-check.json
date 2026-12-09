@@ -1,20 +1,9 @@
 {
   "version": "1.8.5",
-  "git_head": "4a5e8db4b6b9f4fd5968cc63fa9664c941998077",
-  "captured_at": "2026-12-09T09:46:03.776421+00:00",
+  "git_head": "e9b6b5d08ef91d01c283e50d1d629997721decbf",
+  "captured_at": "2026-12-09T09:46:21.442492+00:00",
   "interpreter": null,
   "exit_code": 0,
   "all_pass": true,
-  "items": [
-    {
-      "path": "worktree",
-      "kind": "uncommitted",
-      "note": "CANON 有未提交改动（1 项）:  M evals/results/sync-check.json"
-    },
-    {
-      "path": "worktree",
-      "kind": "uncommitted",
-      "note": "MIRROR 有未提交改动（1 项）:  M evals/results/sync-check.json"
-    }
-  ]
+  "items": []
 }
