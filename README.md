@@ -1,9 +1,10 @@
 # Agent Harness 全流程研发专家团
 
-> **版本**：v1.8.4（pytest 156/156 / evals 16/16 / validate 0 errors）
+> **版本**：v1.8.5（pytest 156/156 / evals 16/16 / validate 0 errors）
+> **v1.8.5 变更**：唯一草稿源纪律（§3.1 唯一起点 + 9 成员下沉式条款 + 落点纪律）——每个项目/文件只有唯一权威源，默认「改它」而非「新建一个」；两例外（重大修改前的临时对照须收尾删除 / 管家节点明确指令）且例外须显式声明（默默新建即违规）。落点纪律：动手前先查明唯一权威源，不得在镜像/安装副本/运行时副本/cache 上直接改（2026-12-09 实测事故：改在非权威副本上，10 个角色文件全部命中但权威源 git status 干净、宿主加载的 cache 仍是旧内容 ⇒ 改动完全无效）。测试数不变（156/156），纯治理条款增量。
 > **v1.8.4 变更**：SUG-1/SUG-2 求值位族谱扩围——`_union_expression_hits` 从「赋值族谱」扩到「求值期炸点全覆盖」（两道闸：可求值上下文白名单位置闸 + `_is_typeish` 类型性闸），堵住默认参数位/装饰器实参位/AugAssign/return/调用实参位/容器元素/下标切片/比较/f-string（含 format_spec）等导入期漏报位；await/lambda 体/yield 延迟求值位如实声明不覆盖。文案双道分流互为禁令。测试 134→156（+22）。P3 独立复验四态通过（阻断0/缺陷0/建议3）
 > **v1.8.2 变更**：修复 state_io 旧 schema 崩溃与并发写数据丢失；修 7 项可靠性缺陷（表头缺失 fail-closed、JSON 损坏告警、--force 断点保护、非原子写、LibreOffice 静默吞异常）；wiki 根防污染护栏接入团队模板；确定性路径选路替代 find|head；版本号与 9 成员/114 测试内容对齐；补修 promote() 写回保真度（表前空行不丢、末尾换行按原样保留）+ 4 条回归测试
-> **EVAL 口径**：最新结果 = `evals/results/1.8.4.json`（16/16 PASS、total_questions=43）；有效历史结果（1.6.x / 1.7.x / 1.8.0~1.8.3，含原 1.8.1/1.8.2）统一归档于 `evals/results/archive/`，**勿作为当前口径引用**；旧版误用 `v` 前缀落盘的 `v1.8.0.json` / `v1.8.1.json`（total_questions=0 废弃口径）已于 2026-12-04 清理，CI 现在禁止任何新增 `results/vX.Y.Z.json`
+> **EVAL 口径**：最新结果 = `evals/results/1.8.5.json`（16/16 PASS、total_questions=43）；有效历史结果（1.6.x / 1.7.x / 1.8.0~1.8.4，含原 1.8.1/1.8.2）统一归档于 `evals/results/archive/`，**勿作为当前口径引用**；旧版误用 `v` 前缀落盘的 `v1.8.0.json` / `v1.8.1.json`（total_questions=0 废弃口径）已于 2026-12-04 清理，CI 现在禁止任何新增 `results/vX.Y.Z.json`
 > **v1.8.1 变更（历史）**：恢复包根 `settings.json`（官方校验 1 error → 0 error）+ wiki lint 空目录明确报错。`settings.json` 属**发布源资产**：随 CANON 一起打包以过官方校验，但运行时从不读取（见下方「发布源纪律」）——历史口径与「缺失不视为错误」并不矛盾
 > **版本可追溯性（tag ↔ 内容）**：tag `v1.8.1`（commit `16ad92a`）对应**旧内容**——5 成员（lead + 4）/ 89 测试；tag `v1.8.2`（commit `f64c5b8`）对应 **10 成员（lead + 9）/ 110 测试**；当前工作区（`master` @ `a464f3a`）为 **10 成员（lead + 9）/ 114 测试**（同属 v1.8.2 发布线的补修：promote() 写回保真度 + 4 条回归测试，未另开 tag）。**不要按 v1.8.1 还原成员结构**（会退回 5 人团队）
 > **三源部署**：my-experts HEAD + GitHub push + OneDrive 镜像——**v1.8.2 发布线三源均已同步并通过 114/114**（my-experts CANON @ `a464f3a` / experts INSTALL 运行时副本 / OneDrive MIRROR）；GitHub Release `v1.8.2` 已发布（tar.gz + zip 资产）
@@ -33,9 +34,9 @@ Team 型（多角色协作团队）
 python3 -m pytest tests/ -q
 
 # 跑 evals benchmark（门禁）
-# 注意：--version 用**不带 v 前缀**的版本号（如 1.8.4），落盘即 results/1.8.4.json
+# 注意：--version 用**不带 v 前缀**的版本号（如 1.8.5），落盘即 results/1.8.5.json
 # 若误用 v 前缀，会生成 results/vX.Y.Z.json（废弃口径，CI 会报红）；历史结果在 results/archive/
-python3 evals/run_benchmark.py --version 1.8.4
+python3 evals/run_benchmark.py --version 1.8.5
 
 # 重生成 6 个 generated 样本（关键词与门禁同源）
 python3 evals/generate_samples.py

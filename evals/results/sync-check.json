@@ -1,9 +1,30 @@
 {
-  "version": "1.8.3",
-  "git_head": "6bafebf69737a7775b1aeb3ad9445acdd7d78274",
-  "captured_at": "2026-12-01T05:17:40.186131+00:00",
+  "version": "1.8.4",
+  "git_head": "b3c59948ffd5e0a5600be631bc0213c4bbc4b1fc",
+  "captured_at": "2026-12-09T09:38:34.731174+00:00",
   "interpreter": null,
-  "exit_code": 0,
-  "all_pass": true,
-  "items": []
+  "exit_code": 1,
+  "all_pass": false,
+  "items": [
+    {
+      "path": "HEAD",
+      "kind": "content-diff",
+      "note": "CANON=b3c59948ffd5e0a5600be631bc0213c4bbc4b1fc, MIRROR=5e837976c6a27feaf58fa5db44e1179934e62556"
+    },
+    {
+      "path": "evals/results/sync-check.json",
+      "kind": "content-diff",
+      "note": "语义内容不一致（已剔除易变时间戳字段后仍不同）"
+    },
+    {
+      "path": "evals/results/validate_expert.json",
+      "kind": "content-diff",
+      "note": "字节内容不一致"
+    },
+    {
+      "path": "worktree",
+      "kind": "uncommitted",
+      "note": "CANON 有未提交改动（1 项）:  M evals/results/sync-check.json"
+    }
+  ]
 }
